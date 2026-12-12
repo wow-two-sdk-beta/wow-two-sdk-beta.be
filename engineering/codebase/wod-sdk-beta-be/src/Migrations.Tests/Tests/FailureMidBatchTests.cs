@@ -22,8 +22,7 @@ public sealed class FailureMidBatchTests : SqliteMigratorTestBase
         WriteBatchWithBrokenMiddle();
         await using var migrator = CreateMigrator();
 
-        await Assert.ThrowsAsync<SqliteException>(
-            () => migrator.Runner.ApplyPendingAsync("test", CancellationToken.None));
+        (await migrator.Runner.ApplyPendingAsync("test", CancellationToken.None)).IsFailure(out _, out _).Should().BeTrue();
 
         // The batch rolled back: no table and no history row from any of the three.
         (await migrator.HasTableAsync("t1")).Should().BeFalse();
@@ -49,8 +48,7 @@ public sealed class FailureMidBatchTests : SqliteMigratorTestBase
         WriteBatchWithBrokenMiddle();
         await using var migrator = CreateMigrator(options => options.TransactionScope = MigrationTransactionScope.PerMigration);
 
-        await Assert.ThrowsAsync<SqliteException>(
-            () => migrator.Runner.ApplyPendingAsync("test", CancellationToken.None));
+        (await migrator.Runner.ApplyPendingAsync("test", CancellationToken.None)).IsFailure(out _, out _).Should().BeTrue();
 
         // #1 committed on its own; #2 rolled back its own transaction; #3 never ran.
         (await migrator.HasTableAsync("t1")).Should().BeTrue();
@@ -74,8 +72,8 @@ public sealed class FailureMidBatchTests : SqliteMigratorTestBase
             .AddDatabaseBespokeMigrations(Workspace.Root, options => options.Provider = DatabaseProvider.Sqlite);
         await using var provider = services.BuildServiceProvider();
 
-        await Assert.ThrowsAsync<SqliteException>(
-            () => provider.GetRequiredService<IMigrationRunnerService>().ApplyPendingAsync("test", CancellationToken.None));
+        (await provider.GetRequiredService<IMigrationRunnerService>().ApplyPendingAsync("test", CancellationToken.None))
+            .IsFailure(out _, out _).Should().BeTrue();
 
         var failure = logs.Entries.Should().ContainSingle(entry => entry.Level == LogLevel.Error).Which;
         failure.Message.Should().Be(

@@ -5,7 +5,8 @@ namespace WoD.Sdk.Beta.Be.Data.Migrations.Bespoke;
 /// <summary>Defines the operations on one migration set: apply, check, plan and the operator verbs.</summary>
 /// <remarks>
 ///   - a failure carrying <see cref="MigrationConstants.BusyMetadataKey"/> means a lock was not acquired within its bound (exit <c>3</c>)
-///   - any other failure is a refusal (exit <c>1</c>); a thrown <see cref="System.Data.Common.DbException"/> is a failed script or connection (exit <c>2</c>)
+///   - a failure carrying <see cref="MigrationConstants.ScriptFailedMetadataKey"/> is a failed script (exit <c>2</c>); any other failure is a refusal (exit <c>1</c>)
+///   - a thrown <see cref="System.Data.Common.DbException"/> is a failed connection, rollback or seed script (exit <c>2</c>); a cancellation always throws
 ///   - the operator verbs (<c>RollbackAsync</c>, <c>RollbackToAsync</c>, <c>ForgetAboveAsync</c>, <c>RepairChecksumsAsync</c>, <c>BaselineToAsync</c>, <c>ClaimSchemaAsync</c>,
 ///     <c>UnlockAsync</c>) carry no <see cref="MigrationOptions.AllowRollback"/> gate, each one the same: the caller confirms the target (the command layer's <c>--confirm</c>), and each records an event row
 /// </remarks>
@@ -16,18 +17,17 @@ public interface IMigrationRunnerService
     ///   - by default consecutive transactional migrations commit as one batch, so a failure rolls back the whole batch
     ///   - a <c>-- @no-transaction</c> script commits the batch before it and runs bare
     ///   - <see cref="MigrationOptions.TransactionScope"/> selects per-migration transactions instead
+    ///   - a failing script rolls back its unit and returns an <c>Unexpected</c> failure carrying <c>sqlState</c> (null when the exception is no provider error), <see cref="MigrationConstants.ScriptFailedMetadataKey"/> (the failed label) and <c>committed</c> (the labels committed before it, or <c>none</c>); a cancellation still throws
     /// </remarks>
     /// <param name="appliedBy">The host stamp recorded on each applied row, such as <c>startup</c>, <c>endpoint</c>, or <c>cli</c>.</param>
     /// <param name="ct">Token to cancel the operation.</param>
-    /// <returns>The labels applied, or a <c>DataIntegrity</c> failure on drift or disallowed orphans, a <c>Conflict</c> failure on a refused rule, a <c>Validation</c> failure on a malformed source, or a busy <c>DbTimeout</c> failure.</returns>
-    /// <exception cref="System.Data.Common.DbException">A migration script failed; its batch is rolled back and the provider's exception is rethrown.</exception>
+    /// <returns>The labels applied, or a <c>DataIntegrity</c> failure on drift or disallowed orphans, a <c>Conflict</c> failure on a refused rule, a <c>Validation</c> failure on a malformed source, a busy <c>DbTimeout</c> failure, or an <c>Unexpected</c> failure naming the script that failed.</returns>
     Task<Result<IReadOnlyList<string>>> ApplyPendingAsync(string appliedBy, CancellationToken ct = default);
 
     /// <summary>Applies all pending migrations like <see cref="ApplyPendingAsync"/>, reporting each with its kind and the lock wait.</summary>
     /// <param name="appliedBy">The host stamp recorded on each applied row.</param>
     /// <param name="ct">Token to cancel the operation.</param>
     /// <returns>What the run applied, or the same failures as <see cref="ApplyPendingAsync"/>.</returns>
-    /// <exception cref="System.Data.Common.DbException">A migration script failed; its batch is rolled back and the provider's exception is rethrown.</exception>
     Task<Result<MigrationOperationReport>> ApplyAsync(string appliedBy, CancellationToken ct = default);
 
     /// <summary>Rehearses every pending transactional migration under the advisory lock inside one transaction, then always rolls it back.</summary>

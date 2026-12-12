@@ -22,10 +22,10 @@ public sealed class BatchAtomicityTests(MigratorPostgresFixture fixture) : Migra
         Workspace.Write("003-broken", "alter table batch_missing add column name text;", "-- nothing to undo");
 
         await using var migrator = CreateMigrator();
-        var failure = await Assert.ThrowsAsync<PostgresException>(
-            () => migrator.Runner.ApplyPendingAsync("deploy", CancellationToken.None));
+        var failure = await migrator.Runner.ApplyPendingAsync("deploy", CancellationToken.None);
 
-        failure.SqlState.Should().Be(PostgresErrorCodes.UndefinedTable);
+        failure.IsFailure(out var error, out _).Should().BeTrue();
+        error!.Metadata.Should().Contain("sqlState", PostgresErrorCodes.UndefinedTable);
         (await migrator.HasTableAsync("batch_item")).Should().BeFalse();
         (await migrator.HasTableAsync("batch_tag")).Should().BeFalse();
         (await migrator.ReadHistoryAsync()).Should().BeEmpty();
@@ -49,8 +49,7 @@ public sealed class BatchAtomicityTests(MigratorPostgresFixture fixture) : Migra
         Workspace.Write("005-broken", "alter table split_missing add column body text;", "-- nothing to undo");
 
         await using var migrator = CreateMigrator();
-        await Assert.ThrowsAsync<PostgresException>(
-            () => migrator.Runner.ApplyPendingAsync("deploy", CancellationToken.None));
+        (await migrator.Runner.ApplyPendingAsync("deploy", CancellationToken.None)).IsFailure(out _, out _).Should().BeTrue();
 
         // The batch before the bare script committed, the bare script committed, the batch after it rolled back.
         (await migrator.ReadHistoryAsync()).Select(row => row.Ordinal).Should().Equal(1, 2, 3);
@@ -71,8 +70,7 @@ public sealed class BatchAtomicityTests(MigratorPostgresFixture fixture) : Migra
         Workspace.Write("003-broken", "alter table single_missing add column name text;", "-- nothing to undo");
 
         await using var migrator = CreateMigrator(options => options.TransactionScope = MigrationTransactionScope.PerMigration);
-        await Assert.ThrowsAsync<PostgresException>(
-            () => migrator.Runner.ApplyPendingAsync("deploy", CancellationToken.None));
+        (await migrator.Runner.ApplyPendingAsync("deploy", CancellationToken.None)).IsFailure(out _, out _).Should().BeTrue();
 
         (await migrator.ReadHistoryAsync()).Select(row => row.Ordinal).Should().Equal(1, 2);
         (await migrator.HasTableAsync("single_item")).Should().BeTrue();

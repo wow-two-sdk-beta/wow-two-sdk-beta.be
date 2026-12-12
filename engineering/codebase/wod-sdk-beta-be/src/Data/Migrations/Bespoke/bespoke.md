@@ -2,7 +2,7 @@
 
 > Bespoke, host-agnostic SQL migrator — raw `.sql` pairs, normalized-checksum tracking, PostgreSQL and SQLite dialects, several named sets per host. Roll-forward in prod, rollback in dev/test only.
 
-*Last updated: 2026-11-30*
+*Last updated: 2026-12-12*
 
 ## Current guarantees
 
@@ -10,7 +10,7 @@
 - `SqliteMigrationDialect` reports `SingleApplicantRequired`. `PRAGMA busy_timeout` waits for transient write contention; it does not make the history table a mutex.
 - Consecutive transactional files and their history rows execute in **one transaction** (`MigrationTransactionScope.Batch`, the default). A failure rolls back the whole batch, so a failed run leaves no part of it applied or recorded. `TransactionScope = PerMigration` restores one transaction per file.
 - A `-- @no-transaction` file splits the run: the batch before it commits, its parsed statements execute sequentially outside a transaction and record separately, then a new batch starts.
-- A failed run logs the failed file, the files it rolled back, the files committed earlier in the run and the files not attempted (event `3005`; `3006` for a no-transaction file). The provider's exception is rethrown unchanged.
+- A failed run logs the failed file, the files it rolled back, the files committed earlier in the run and the files not attempted (event `3005`; `3006` for a no-transaction file). The failed script is returned as a failed `Result` (see Failure channel below); a cancellation still throws.
 - `DryRunPendingAsync` / `wod-migrate apply --dry-run` rehearse every pending transactional file under the same lock in one transaction that always rolls back. See [Batch atomicity and dry run](#batch-atomicity-and-dry-run).
 - Interrupted concurrent-index migrations recover when their SQL is idempotent, for example `DROP INDEX CONCURRENTLY IF EXISTS` followed by `CREATE INDEX CONCURRENTLY`.
 - A failed concurrent build leaves an INVALID index (a lock timeout, a unique violation). Before and after a failed no-transaction script the runner drops the invalid indexes the script names, and any new one on a table it names (`DROP INDEX CONCURRENTLY`, event `3026`), so a retry with `IF NOT EXISTS` rebuilds instead of skipping it. A script that ends with a named index still invalid is not recorded and fails the run. Other sets' running builds are never touched: only identifiers in the script match.
@@ -42,12 +42,14 @@
 
 - A failure inside a unit rolls the unit back; earlier units stay committed. A failed `003` in the first row leaves nothing applied, so the old image still runs against the schema it knows.
 - `MigrationOptions.TransactionScope = MigrationTransactionScope.PerMigration` keeps one transaction per file, for consumers whose migrations rely on intermediate commits. Products set it through `ConfigureMigrations`.
-- `ApplyPendingAsync` still throws the provider's exception (`PostgresException`, `SqliteException`). The runner logs the outcome first; the CLI prints that log line to stderr. `ApplyMigrationSetsAsync` and `MigrateBespokeForDeployAsync` run through the verb engine instead and return a failed script as a failed `Result` (`Unexpected` with a `sqlState` entry):
+- **Failure channel.** `ApplyAsync` and `ApplyPendingAsync` return a failing script as a failed `Result`, not the provider's exception: `Unexpected`, message `{label} failed: {provider message}`, metadata `sqlState` (null when the exception is no provider error), `scriptFailed` (`MigrationConstants.ScriptFailedMetadataKey`, the failed label) and `committed` (the labels committed earlier in the run, or `none`). Earlier units stay committed. Only a script, connection or configuration failure inside the unit loop returns; a cancellation and any other exception still throw, and a caller using `ValueOrThrow()` still stops. The engine maps a failure carrying `scriptFailed` to `MigrateOutcome.Failed` (`SqlState` from the metadata), so `ApplyMigrationSetsAsync` and `MigrateBespokeForDeployAsync` return it as a failed `Result` (`Unexpected` with a `sqlState` entry), and the CLI exits `2`. The runner logs the outcome first; the CLI prints that log line to stderr:
 
 ```text
 ✗ Migration 002-broken failed; rolled back 001-items, 002-broken, so none of them is recorded. Committed earlier in this run: none. Not attempted: 003-tags.
 ✗ 42P01: relation "missing" does not exist
 ```
+
+- `MigrationRunnerService` is one class in partial files per verb family (`.Apply`, `.DryRun`, `.Status`, `.Rollback`, `.Baseline`, `.Locks`, `.Seed`). Every locked verb (apply, dry run, rollback, forget, repair, baseline, claim, seed) runs through one `RunLockedAsync`: open, required extensions, set lock, former-set rename, schema guard, body, release. `MigrationDrift` holds the one checksum-drift rule (`Find`, `Matches`); history rows match by trimmed checksum.
 
 ### Dry run
 

@@ -43,6 +43,8 @@
   <ItemGroup>
     <!-- The fallback message id of each broker transport is decided inside its internal TryReconstruct; the messaging suite drives it there. -->
     <InternalsVisibleTo Include="WoD.Sdk.Beta.Be.Messaging.Tests" />
+    <!-- The migrator suite drives the internal drift rule and the run-failure set directly. -->
+    <InternalsVisibleTo Include="WoD.Sdk.Beta.Be.Migrations.Tests" />
   </ItemGroup>
 
   <!-- The web-free data-contracts seam (IDbConnectionFactory, entity/repository interfaces). Referencing it

@@ -75,7 +75,7 @@ public sealed class MigrationEngine(IMigrationSetRegistry registry) : IMigration
                         : $"pending below the applied level {plan.AppliedLevel:D3}, refused outside a local run: {string.Join(", ", plan.BelowLevel.Select(m => m.Label))}",
                 });
             }
-            catch (Exception exception) when (IsRunFailure(exception))
+            catch (Exception exception) when (MigrationRunFailures.IsRunFailure(exception))
             {
                 results.Add(Failed(name, exception));
             }
@@ -241,7 +241,7 @@ public sealed class MigrationEngine(IMigrationSetRegistry registry) : IMigration
                 var holders = (await registry.GetRunner(name).GetLockHoldersAsync(ct)).ValueOr([]);
                 results.Add(Base(name) with { Status = MigrateOutcome.Current, Locks = holders });
             }
-            catch (Exception exception) when (IsRunFailure(exception))
+            catch (Exception exception) when (MigrationRunFailures.IsRunFailure(exception))
             {
                 results.Add(Failed(name, exception));
             }
@@ -285,14 +285,14 @@ public sealed class MigrationEngine(IMigrationSetRegistry registry) : IMigration
         try
         {
             result = (await operation(registry.GetRunner(name))).IsFailure(out var error, out var report)
-                ? Refused(name, error)
+                ? error.Metadata?.ContainsKey(MigrationConstants.ScriptFailedMetadataKey) == true ? Failed(name, error) : Refused(name, error)
                 : describe(Base(name) with
                 {
                     Status = report.Changed ? MigrateOutcome.Done : MigrateOutcome.Current,
                     LockWaitMs = report.LockWaitMs,
                 }, report);
         }
-        catch (Exception exception) when (IsRunFailure(exception))
+        catch (Exception exception) when (MigrationRunFailures.IsRunFailure(exception))
         {
             result = Failed(name, exception);
         }
@@ -326,7 +326,7 @@ public sealed class MigrationEngine(IMigrationSetRegistry registry) : IMigration
                 SqlState = rehearsal.Failure?.SqlState,
             };
         }
-        catch (Exception exception) when (IsRunFailure(exception))
+        catch (Exception exception) when (MigrationRunFailures.IsRunFailure(exception))
         {
             return Failed(name, exception);
         }
@@ -341,7 +341,7 @@ public sealed class MigrationEngine(IMigrationSetRegistry registry) : IMigration
                 ? (null, Refused(name, error))
                 : (report with { Set = name }, null);
         }
-        catch (Exception exception) when (IsRunFailure(exception))
+        catch (Exception exception) when (MigrationRunFailures.IsRunFailure(exception))
         {
             return (null, Failed(name, exception));
         }
@@ -396,6 +396,13 @@ public sealed class MigrationEngine(IMigrationSetRegistry registry) : IMigration
         SqlState = (exception as DbException)?.SqlState,
     };
 
+    private MigrateSetResult Failed(string name, AppError error) => Base(name) with
+    {
+        Status = MigrateOutcome.Failed,
+        Message = error.Message,
+        SqlState = error.Metadata?.GetValueOrDefault("sqlState") as string,
+    };
+
     private MigrateSetResult Skipped(string name) => Base(name) with
     {
         Status = MigrateOutcome.Skipped,
@@ -439,8 +446,4 @@ public sealed class MigrationEngine(IMigrationSetRegistry registry) : IMigration
         Message = message,
         Sets = [],
     };
-
-    /// <summary>Tells a failed script, connection or configuration from a cancellation or a bug, which propagate.</summary>
-    private static bool IsRunFailure(Exception exception) =>
-        exception is DbException or InvalidOperationException or NotSupportedException or IOException or TimeoutException;
 }

@@ -25,7 +25,7 @@ public static partial class MigrationSetServiceProviderExtensions
     /// <remarks>
     ///   - runs <see cref="IMigrationEngine.ApplyAsync"/>, the same orchestration as <c>wod-migrate apply</c>: before any set runs a script, it refuses an unreadable source, an unmet dependency (missing from the database or below the level it names), a missing extension, an owner conflict, drift, an orphan below the level or an incompatible ahead, in any selected set
     ///   - a pending migration below the applied level, a lock held by another migrator and a failing script surface at the set that meets them, after the sets before it applied
-    ///   - a malformed source maps to <c>Validation</c>, any other refusal to <c>Conflict</c>, a busy lock to <c>DbTimeout</c> carrying <see cref="MigrationConstants.BusyMetadataKey"/>, and a failed script to <c>Unexpected</c> carrying <c>sqlState</c>; the runner logs the failed script's exception before it is mapped
+    ///   - a malformed source maps to <c>Validation</c>, any other refusal to <c>Conflict</c>, a busy lock to <c>DbTimeout</c> carrying <see cref="MigrationConstants.BusyMetadataKey"/>, and a failed script to <c>Unexpected</c> carrying <c>sqlState</c>; the runner returns the failed script as a failure, logs its exception first, and the engine maps it to <see cref="MigrateOutcome.Failed"/>
     /// </remarks>
     /// <param name="services">The root service provider.</param>
     /// <param name="appliedBy">The host stamp recorded on each applied row, such as <c>deploy</c>, <c>cli</c> or <c>startup</c>.</param>

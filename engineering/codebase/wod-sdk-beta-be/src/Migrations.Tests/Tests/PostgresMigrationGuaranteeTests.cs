@@ -58,8 +58,7 @@ public sealed class PostgresMigrationGuaranteeTests(MigratorPostgresFixture fixt
             """, "drop index concurrently if exists ux_indexed_item_name;");
 
         await using var migrator = CreateMigrator();
-        await Assert.ThrowsAsync<PostgresException>(
-            () => migrator.Runner.ApplyPendingAsync("first", CancellationToken.None));
+        (await migrator.Runner.ApplyPendingAsync("first", CancellationToken.None)).IsFailure(out _, out _).Should().BeTrue();
 
         await using (var connection = await migrator.OpenConnectionAsync())
         {
@@ -105,9 +104,9 @@ public sealed class PostgresMigrationGuaranteeTests(MigratorPostgresFixture fixt
             "delete from delivery_item where id = 1;");
 
         // A transactional add shares the batch with its use, so the label is not committed yet.
-        var unsafeUse = await Assert.ThrowsAsync<PostgresException>(
-            () => migrator.Runner.ApplyPendingAsync("combined", CancellationToken.None));
-        unsafeUse.SqlState.Should().Be("55P04"); // unsafe_new_enum_value_usage
+        var unsafeUse = await migrator.Runner.ApplyPendingAsync("combined", CancellationToken.None);
+        unsafeUse.IsFailure(out var error, out _).Should().BeTrue();
+        error!.Metadata.Should().Contain("sqlState", "55P04"); // unsafe_new_enum_value_usage
         (await migrator.ReadHistoryAsync()).Select(row => row.Ordinal).Should().Equal(1);
 
         // A no-transaction add commits the batch before it and the label itself before the next batch.

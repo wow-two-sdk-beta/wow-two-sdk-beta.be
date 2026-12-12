@@ -56,6 +56,9 @@ public static partial class MigrationConstants
     /// <summary>Holds the metadata key that marks a failure as busy: a lock was not acquired within its bound.</summary>
     public const string BusyMetadataKey = "busy";
 
+    /// <summary>Holds the metadata key that marks a failure as a failed script: its value is the label of the migration that failed.</summary>
+    public const string ScriptFailedMetadataKey = "scriptFailed";
+
     /// <summary>Matches a migration folder name of the form <c>NNN-name</c> (three-digit ordinal, then text).</summary>
     [GeneratedRegex(@"^(\d{3})-(.+)$")]
     public static partial Regex FolderPattern();

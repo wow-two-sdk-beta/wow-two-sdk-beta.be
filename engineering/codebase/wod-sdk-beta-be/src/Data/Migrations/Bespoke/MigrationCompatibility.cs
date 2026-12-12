@@ -63,7 +63,7 @@ internal static class MigrationCompatibility
         IReadOnlyList<MigrationHistoryEntry> applied, IReadOnlyDictionary<int, MigrationDescriptor> source) =>
         applied.Select(row => row.Kind is null
                               && source.TryGetValue(row.Ordinal, out var migration)
-                              && migration.Checksum == row.Checksum.Trim()
+                              && MigrationDrift.Matches(migration, row)
             ? Copy(row, migration)
             : row).ToList();
 
