@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -58,21 +59,26 @@ public static class WebSocketAcceptExtensions
 
     /// <summary>
     /// Reads complete UTF-8 text messages from the socket, reassembling fragments, until the peer closes
-    /// or the token fires. Binary frames are ignored.
+    /// or the token fires. Binary frames are ignored. A message larger than <paramref name="maxMessageBytes"/> closes the
+    /// socket with <see cref="WebSocketCloseStatus.MessageTooBig"/> and ends the sequence.
     /// </summary>
     /// <param name="socket">The open WebSocket to read from.</param>
     /// <param name="bufferSize">The receive buffer size in bytes. Default 4096.</param>
+    /// <param name="maxMessageBytes">The most bytes one message may carry across all its fragments. Default 64 KiB.</param>
     /// <param name="cancellationToken">Stops the loop; typically the request-aborted token.</param>
     /// <returns>An async sequence of complete text messages in arrival order.</returns>
     public static async IAsyncEnumerable<string> ReceiveTextMessagesAsync(
         this WebSocket socket,
         int bufferSize = 4096,
+        int maxMessageBytes = 64 * 1024,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(socket);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferSize);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMessageBytes);
 
         var buffer = new byte[bufferSize];
-        var message = new StringBuilder();
+        var message = new ArrayBufferWriter<byte>(); // raw bytes: a character split across frames is decoded once, whole
 
         while (socket.State == WebSocketState.Open)
         {
@@ -96,13 +102,33 @@ public static class WebSocketAcceptExtensions
             if (result.MessageType != WebSocketMessageType.Text)
                 continue;
 
-            message.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+            if (message.WrittenCount + result.Count > maxMessageBytes)
+            {
+                await CloseTooBigAsync(socket);
+                yield break;
+            }
+
+            message.Write(buffer.AsSpan(0, result.Count));
 
             if (result.EndOfMessage)
             {
-                yield return message.ToString();
+                yield return Encoding.UTF8.GetString(message.WrittenSpan);
                 message.Clear();
             }
+        }
+    }
+
+    // Send the close frame without waiting for the peer's: the peer is the one streaming an oversize message.
+    private static async Task CloseTooBigAsync(WebSocket socket)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await socket.CloseOutputAsync(WebSocketCloseStatus.MessageTooBig, "message too big", timeout.Token);
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
+        {
+            // Socket already torn down — nothing to close.
         }
     }
 

@@ -57,7 +57,7 @@ sealed class EchoHandler : IWebSocketConnectionHandler
 }
 ```
 
-`AcceptWebSocketAsync` runs the accept + closing handshake and swallows client-disconnect cancellation; `ReceiveTextMessagesAsync` reassembles fragmented UTF-8 messages.
+`AcceptWebSocketAsync` runs the accept + closing handshake and swallows client-disconnect cancellation; `ReceiveTextMessagesAsync` reassembles fragmented UTF-8 messages as bytes and decodes each once, so a character split across frames survives; a message over `maxMessageBytes` (default 64 KiB) closes the socket with `MessageTooBig` and ends the sequence.
 
 ## See also
 
