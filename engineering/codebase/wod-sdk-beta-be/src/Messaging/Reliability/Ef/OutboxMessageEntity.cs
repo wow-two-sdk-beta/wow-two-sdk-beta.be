@@ -40,6 +40,9 @@ public sealed class OutboxMessageEntity : IEntityWithId<Guid>, IHasTableName
     /// <summary>Dispatch attempt count.</summary>
     public int Attempts { get; set; }
 
+    /// <summary>When the row is next due for dispatch (UTC) after a failed attempt (exponential backoff with jitter); null means due now.</summary>
+    public DateTimeOffset? NextAttemptOnUtc { get; set; }
+
     /// <summary>Last dispatch error, if any.</summary>
     public string? Error { get; set; }
 }

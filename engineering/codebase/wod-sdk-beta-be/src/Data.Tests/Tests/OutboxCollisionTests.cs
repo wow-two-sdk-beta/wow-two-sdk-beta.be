@@ -22,7 +22,7 @@ public sealed class OutboxCollisionTests(DataTestDb testDb) : RelationalTestBase
         var strategy = new PostgresSkipLockedOutboxClaimRepository();
         await using var unit = await context.Database.BeginTransactionAsync();
 
-        var claim = async () => await strategy.ClaimPendingAsync(context, 10, CancellationToken.None);
+        var claim = async () => await strategy.ClaimPendingAsync(context, 10, DateTimeOffset.UtcNow, CancellationToken.None);
 
         await claim.Should().ThrowAsync<InvalidOperationException>(); // EF refuses the strategy's own BeginTransaction
     }
@@ -42,7 +42,7 @@ public sealed class OutboxCollisionTests(DataTestDb testDb) : RelationalTestBase
             context.Widgets.Add(new Widget { Id = id, Name = "uncommitted" });
             await context.SaveChangesAsync();
 
-            var claim = async () => await strategy.ClaimPendingAsync(context, 10, CancellationToken.None);
+            var claim = async () => await strategy.ClaimPendingAsync(context, 10, DateTimeOffset.UtcNow, CancellationToken.None);
             await claim.Should().ThrowAsync<InvalidOperationException>();
 
             // A second save inside the caller's unit — it stays uncommitted, so no bridge took the unit over.

@@ -1,29 +1,19 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Linq.Expressions;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-using WoD.Sdk.Beta.Be.Messaging.Serialization;
-using WoD.Sdk.Beta.Be.Messaging.Transport;
-using WoD.Sdk.Beta.Be.Foundation.Results;
 
 namespace WoD.Sdk.Beta.Be.Messaging.Reliability.Ef;
 
 /// <summary>
-/// Defines strategy for claiming the next batch of pending outbox rows — the seam that lets multi-instance dispatch swap in
-/// a locking claim (Postgres <c>FOR UPDATE SKIP LOCKED</c>) without changing the dispatcher. The default polls without
-/// locking (single-instance safe).
+/// Defines strategy for claiming the next batch of due outbox rows — the seam that lets multi-instance dispatch lock the
+/// rows it claims without changing the dispatcher. The default picks per provider: Postgres claims with
+/// <c>FOR UPDATE SKIP LOCKED</c>, any other provider polls without locking (single-instance safe).
 /// </summary>
 public interface IOutboxClaimRepository
 {
-    /// <summary>Claim up to <paramref name="batchSize"/> pending rows for this dispatcher to process.</summary>
+    /// <summary>Claim up to <paramref name="batchSize"/> pending rows that are due at <paramref name="now"/> for this dispatcher to process.</summary>
     /// <param name="context">The outbox DbContext.</param>
     /// <param name="batchSize">Maximum rows to claim.</param>
+    /// <param name="now">The time the batch is claimed at; a row whose next-attempt time is later is not due.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task<IReadOnlyList<OutboxMessageEntity>> ClaimPendingAsync(DbContext context, int batchSize, CancellationToken cancellationToken);
+    /// <returns>The claim; the dispatcher saves its row changes, then commits and disposes it.</returns>
+    Task<IOutboxClaim> ClaimPendingAsync(DbContext context, int batchSize, DateTimeOffset now, CancellationToken cancellationToken);
 }

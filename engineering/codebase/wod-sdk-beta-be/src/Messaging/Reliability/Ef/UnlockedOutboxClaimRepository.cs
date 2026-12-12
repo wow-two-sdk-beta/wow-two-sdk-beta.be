@@ -1,29 +1,19 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Linq.Expressions;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-using WoD.Sdk.Beta.Be.Messaging.Serialization;
-using WoD.Sdk.Beta.Be.Messaging.Transport;
-using WoD.Sdk.Beta.Be.Foundation.Results;
 
 namespace WoD.Sdk.Beta.Be.Messaging.Reliability.Ef;
 
-/// <summary>Default claim strategy — polls oldest-first without locking. Single-instance safe; for scale-out, register a <c>FOR UPDATE SKIP LOCKED</c> strategy (Postgres, raw SQL) via <c>Replace</c>.</summary>
-internal sealed class UnlockedOutboxClaimRepository : IOutboxClaimRepository
+/// <summary>Claim strategy that polls oldest-first without locking. Single-instance safe; the default on any provider but Postgres.</summary>
+public sealed class UnlockedOutboxClaimRepository : IOutboxClaimRepository
 {
-    public async Task<IReadOnlyList<OutboxMessageEntity>> ClaimPendingAsync(DbContext context, int batchSize, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public async Task<IOutboxClaim> ClaimPendingAsync(DbContext context, int batchSize, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return await context.Set<OutboxMessageEntity>()
-            .Where(message => message.ProcessedOnUtc == null)
+        var rows = await context.Set<OutboxMessageEntity>()
+            .Where(message => message.ProcessedOnUtc == null && (message.NextAttemptOnUtc == null || message.NextAttemptOnUtc <= now))
             .OrderBy(message => message.OccurredOnUtc)
             .Take(batchSize)
             .ToListAsync(cancellationToken);
+        return new OutboxClaim(rows);
     }
 }

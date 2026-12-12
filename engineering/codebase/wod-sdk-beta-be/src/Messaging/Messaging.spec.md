@@ -136,9 +136,9 @@ Requires a transport that can hold a message until a future instant (`NativeDela
 
 | Type | Notes |
 |---|---|
-| `OutboxMessageEntity` · `OutboxModelBuilderExtensions.ApplyOutboxModel()` | Maps `outbox_messages` (incl. `content_type varchar(100) NOT NULL DEFAULT 'application/json'`). |
+| `OutboxMessageEntity` · `OutboxModelBuilderExtensions.ApplyOutboxModel()` | Maps `outbox_messages` (incl. `content_type varchar(100) NOT NULL DEFAULT 'application/json'` and `next_attempt_on_utc timestamptz NULL`, the per-row backoff; both columns must exist or staging and claiming fail). |
 | `EfOutbox<TContext>` · `AddEfOutbox<TContext>()` | `IOutbox` — direct-adds a row to `TContext` (atomic on `SaveChanges`). |
-| `OutboxDispatcherOptions` · `AddEfOutboxDispatcher<TContext>()` | Polls pending → deserialize by `type` + `content_type` → publish to `IEventBus` → stamp `ProcessedOnUtc`. |
+| `OutboxDispatcherOptions` · `AddEfOutboxDispatcher<TContext>()` | Polls due rows → deserialize by `type` + `content_type` → publish to `IEventBus` → stamp `ProcessedOnUtc`; a failing row backs off and is parked only at `MaxDispatchAttempts` and older than `MinAgeBeforePark` (24 h). |
 | `IOutboxClaimRepository` · `UnlockedOutboxClaimRepository` | Pending-row claim seam. Default polls (single-instance); `PostgresSkipLockedOutboxClaimRepository` plugs in for multi-instance scale-out. |
 | `InboxMessageEntity` · `ApplyInboxModel()` · `AddEfInbox<TContext>()` | `IInboxProcessor` — inbox row + handler effect in one transaction; delivery remains at-least-once. |
 

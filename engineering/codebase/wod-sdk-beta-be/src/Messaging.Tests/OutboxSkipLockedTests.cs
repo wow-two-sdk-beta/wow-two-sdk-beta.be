@@ -40,6 +40,7 @@ public sealed class OutboxSkipLockedTests : IAsyncLifetime
                 headers_json     text         NOT NULL DEFAULT '{}',
                 processed_on_utc timestamptz  NULL,
                 attempts         int          NOT NULL DEFAULT 0,
+                next_attempt_on_utc timestamptz NULL,
                 error            text         NULL,
                 CONSTRAINT pk_outbox_messages PRIMARY KEY (id)
             );
@@ -81,7 +82,7 @@ public sealed class OutboxSkipLockedTests : IAsyncLifetime
         claimedByLoop[1].ToHashSet().Overlaps(claimedByLoop[2]).Should().BeFalse();
     }
 
-    // Mirrors the dispatcher's per-pass flow (claim → stamp processed_on_utc → SaveChanges) on its own context/connection,
+    // Mirrors the dispatcher's per-pass flow (claim → stamp processed_on_utc → SaveChanges → commit) on its own context/connection,
     // so two loops exercise cross-connection FOR UPDATE SKIP LOCKED exactly like two dispatcher instances would.
     private async Task DrainAsync(int loopId, PostgresSkipLockedOutboxClaimRepository strategy, ConcurrentBag<Guid> claimed, CancellationToken cancellationToken)
     {
@@ -89,7 +90,8 @@ public sealed class OutboxSkipLockedTests : IAsyncLifetime
         {
             await using var context = NewContext();
 
-            var batch = await strategy.ClaimPendingAsync(context, BatchSize, cancellationToken);
+            await using var claim = await strategy.ClaimPendingAsync(context, BatchSize, DateTimeOffset.UtcNow, cancellationToken);
+            var batch = claim.Rows;
             if (batch.Count == 0)
                 return;
 
@@ -97,7 +99,8 @@ public sealed class OutboxSkipLockedTests : IAsyncLifetime
             foreach (var row in batch)
                 row.ProcessedOnUtc = now;
 
-            await context.SaveChangesAsync(cancellationToken); // fires SavedChanges → strategy commits the tx, releases the locks
+            await context.SaveChangesAsync(cancellationToken);
+            await claim.CommitAsync(cancellationToken); // releases the row locks
 
             foreach (var row in batch)
                 claimed.Add(row.Id);
