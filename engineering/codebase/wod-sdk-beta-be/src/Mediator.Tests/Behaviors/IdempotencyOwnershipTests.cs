@@ -14,8 +14,7 @@ public sealed class IdempotencyOwnershipTests
     [Fact]
     public async Task SimultaneousDuplicatesExecuteOneHandler()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var store = new InMemoryIdempotencyRepository(cache);
+        var store = new InMemoryIdempotencyRepository();
         var behavior = new DeduplicatingInterceptor<Payment, int>(store);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -46,8 +45,7 @@ public sealed class IdempotencyOwnershipTests
     [Fact]
     public async Task StaleOwnerCannotStoreOrReleaseNewReservation()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var store = new InMemoryIdempotencyRepository(cache);
+        var store = new InMemoryIdempotencyRepository();
         var first = await store.TryAcquireAsync("key", typeof(int), CancellationToken.None);
         await store.ReleaseAsync("key", first.Ownership, CancellationToken.None);
         var second = await store.TryAcquireAsync("key", typeof(int), CancellationToken.None);
@@ -62,8 +60,7 @@ public sealed class IdempotencyOwnershipTests
     [Fact]
     public async Task ExceptionAndCancellationReleaseOwnership()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var behavior = new DeduplicatingInterceptor<Payment, int>(new InMemoryIdempotencyRepository(cache));
+        var behavior = new DeduplicatingInterceptor<Payment, int>(new InMemoryIdempotencyRepository());
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             behavior.HandleAsync(new Payment("retry"), () => throw new InvalidOperationException(), CancellationToken.None).AsTask());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -74,8 +71,7 @@ public sealed class IdempotencyOwnershipTests
     [Fact]
     public async Task CallerCancellationAfterSuccessStillPublishesReplay()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var behavior = new DeduplicatingInterceptor<Payment, int>(new InMemoryIdempotencyRepository(cache));
+        var behavior = new DeduplicatingInterceptor<Payment, int>(new InMemoryIdempotencyRepository());
         using var cancellation = new CancellationTokenSource();
         int calls = 0;
         ValueTask<int> Handle()
@@ -92,8 +88,7 @@ public sealed class IdempotencyOwnershipTests
     [Fact]
     public async Task ReplayStoreFailureRetainsOwnershipAfterSuccessfulEffect()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var store = new FailingStore(new InMemoryIdempotencyRepository(cache));
+        var store = new FailingStore(new InMemoryIdempotencyRepository());
         var behavior = new DeduplicatingInterceptor<Payment, int>(store);
         int calls = 0;
         ValueTask<int> Handle() => ValueTask.FromResult(++calls);
@@ -107,8 +102,7 @@ public sealed class IdempotencyOwnershipTests
     [Fact]
     public async Task AllSdkFailureCarriersRemainRetryable()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var store = new InMemoryIdempotencyRepository(cache);
+        var store = new InMemoryIdempotencyRepository();
         await AssertRetryable(store, Foundation.Results.Result.Fail(AppErrorFactory.Conflict("failure")));
         await AssertRetryable(store, Result<int>.Fail(AppErrorFactory.Conflict("failure")));
         await AssertRetryable(store, Result<int, string>.Fail("failure"));
@@ -118,8 +112,7 @@ public sealed class IdempotencyOwnershipTests
     [Fact]
     public async Task NullSuccessIsReplayedAndDifferentResponseTypeIsRejected()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var store = new InMemoryIdempotencyRepository(cache);
+        var store = new InMemoryIdempotencyRepository();
         var behavior = new DeduplicatingInterceptor<Payment, string?>(store);
         int calls = 0;
         ValueTask<string?> Handle() { calls++; return ValueTask.FromResult<string?>(null); }
@@ -134,8 +127,7 @@ public sealed class IdempotencyOwnershipTests
     [Fact]
     public async Task RequestTenantAndPrincipalPartitionTheKey()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var store = new InMemoryIdempotencyRepository(cache);
+        var store = new InMemoryIdempotencyRepository();
         var tenant = new AmbientTenantContext();
         var principal = new Principal { Id = Guid.NewGuid() };
         var behavior = new DeduplicatingInterceptor<Payment, int>(store, tenant: tenant, currentUser: principal);

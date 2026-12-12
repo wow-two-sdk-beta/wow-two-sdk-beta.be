@@ -37,7 +37,8 @@ Rollback releases ownership; nested completion waits for the root. A failed resu
 If commit outcome is uncertain, or storing a successful replay fails, retain the reservation.
 Automatically releasing it would permit repeating an effect that may already have happened.
 The caller receives a conflict on retry until the owner is reconciled or this process ends.
-The in-memory implementation expires a reservation after `IdempotencyOptions.PendingLease` (5 minutes), so a lost
+The in-memory implementation keeps its responses in a private `MemoryCache`, not the shared `IMemoryCache`, so a cache clear such as a reconnect's local eviction cannot drop a stored replay; it implements `IDisposable`.
+It expires a reservation after `IdempotencyOptions.PendingLease` (5 minutes), so a lost
 callback cannot answer 409 until restart; it has no administrative reconciliation API.
 
 ## Durable repository

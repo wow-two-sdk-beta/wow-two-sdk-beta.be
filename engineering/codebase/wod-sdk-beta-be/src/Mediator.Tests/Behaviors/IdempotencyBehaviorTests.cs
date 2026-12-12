@@ -18,7 +18,7 @@ public sealed class IdempotencyBehaviorTests
     private sealed record PlainRequest(int Amount) : IRequest<int>;
 
     private static InMemoryIdempotencyRepository NewStore()
-        => new(new MemoryCache(new MemoryCacheOptions()));
+        => new();
 
     [Fact]
     public async Task HandleAsync_ShouldExecuteOnceAndReplayCachedResponse_WhenSameKey()

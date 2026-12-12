@@ -4,13 +4,16 @@ using WoD.Sdk.Beta.Be.Foundation.Errors;
 namespace WoD.Sdk.Beta.Be.Mediator.Idempotency;
 
 /// <summary>Accesses process-local idempotency ownership and expiring response records.</summary>
-/// <remarks>Concurrent owners receive a conflict. Ownership lasts until store, release or the pending lease lapses; this is not a distributed lock.</remarks>
-/// <param name="cache">Holds the stored responses.</param>
+/// <remarks>
+///   - concurrent owners receive a conflict; ownership lasts until store, release or the pending lease lapses; this is not a distributed lock
+///   - the stored responses live in a <see cref="MemoryCache"/> this repository owns, not the shared <c>IMemoryCache</c>: they are state, and a cache clear (such as a reconnect's local eviction) must not drop them
+/// </remarks>
 /// <param name="options">Optional pending lease; null keeps the default.</param>
 /// <param name="timeProvider">Optional clock the lease uses; null uses the system clock.</param>
-public sealed class InMemoryIdempotencyRepository(IMemoryCache cache, IdempotencyOptions? options = null, TimeProvider? timeProvider = null) : IIdempotencyRepository
+public sealed class InMemoryIdempotencyRepository(IdempotencyOptions? options = null, TimeProvider? timeProvider = null) : IIdempotencyRepository, IDisposable
 {
     private readonly object _gate = new();
+    private readonly MemoryCache _responses = new(new MemoryCacheOptions());
     private readonly TimeSpan _lease = options?.PendingLease ?? new IdempotencyOptions().PendingLease;
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private readonly Dictionary<string, (Type ResponseType, Guid Ownership, DateTimeOffset Expires)> _pending = new(StringComparer.Ordinal);
@@ -26,7 +29,7 @@ public sealed class InMemoryIdempotencyRepository(IMemoryCache cache, Idempotenc
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (cache.TryGetValue((this, key), out CachedIdempotentResponse? existing))
+            if (_responses.TryGetValue(key, out CachedIdempotentResponse? existing))
             {
                 if (existing!.ResponseType != responseType)
                 {
@@ -62,7 +65,7 @@ public sealed class InMemoryIdempotencyRepository(IMemoryCache cache, Idempotenc
             {
                 throw new InvalidOperationException("The response does not match the acquired response contract.");
             }
-            cache.Set((this, key), new CachedIdempotentResponse { ResponseType = responseType, Response = response }, ttl);
+            _responses.Set(key, new CachedIdempotentResponse { ResponseType = responseType, Response = response }, ttl);
             _pending.Remove(key);
         }
         return Task.CompletedTask;
@@ -82,4 +85,7 @@ public sealed class InMemoryIdempotencyRepository(IMemoryCache cache, Idempotenc
         }
         return Task.CompletedTask;
     }
+
+    /// <summary>Releases the response store.</summary>
+    public void Dispose() => _responses.Dispose();
 }

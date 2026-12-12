@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using StackExchange.Redis;
@@ -21,7 +20,6 @@ public static partial class IdempotencyBehaviorServiceCollectionExtensions
             builder => builder
                 .Validate(o => o.Ttl > TimeSpan.Zero, "IdempotencyOptions.Ttl must be positive.")
                 .Validate(o => o.PendingLease > TimeSpan.Zero, "IdempotencyOptions.PendingLease must be positive."));
-        services.AddMemoryCache();
         services.TryAddSingleton<IIdempotencyRepository, InMemoryIdempotencyRepository>();
         return services.AddMediatorInterceptor(typeof(DeduplicatingInterceptor<,>));
     }

@@ -41,7 +41,6 @@ public static class HttpIdempotencyServiceCollectionExtensions
             new ConfigurationChangeTokenSource<HttpIdempotencySettings>(
                 (IConfiguration?)provider.GetService<IConfiguration>()?.GetSection(HttpIdempotencySettings.SectionName)
                     ?? new ConfigurationBuilder().Build()));
-        services.AddMemoryCache();
         services.TryAddSingleton<IIdempotencyRepository, InMemoryIdempotencyRepository>();
         return services;
     }

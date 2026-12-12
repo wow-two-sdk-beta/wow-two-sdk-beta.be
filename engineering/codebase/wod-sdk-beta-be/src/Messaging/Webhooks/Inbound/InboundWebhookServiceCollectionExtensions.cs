@@ -40,7 +40,6 @@ public static class InboundWebhookServiceCollectionExtensions
         services.TryAddSingleton<IWebhookSignatureValidatorFactory, WebhookSignatureValidatorFactory>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<WebhookReceiverService>();
-        services.AddMemoryCache();
         services.TryAddSingleton<IIdempotencyRepository, InMemoryIdempotencyRepository>();
         return services;
     }

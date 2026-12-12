@@ -50,7 +50,7 @@ public sealed class IdempotencyHardeningTests
     public async Task PendingSlot_ShouldExpireWithItsLease()
     {
         var clock = new Clock();
-        var store = new InMemoryIdempotencyRepository(new MemoryCache(new MemoryCacheOptions()), new IdempotencyOptions { PendingLease = TimeSpan.FromMinutes(2) }, clock);
+        var store = new InMemoryIdempotencyRepository(new IdempotencyOptions { PendingLease = TimeSpan.FromMinutes(2) }, clock);
         await store.TryAcquireAsync("k", typeof(int), default);
 
         var early = () => store.TryAcquireAsync("k", typeof(int), default);
