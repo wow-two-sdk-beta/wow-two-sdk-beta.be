@@ -20,6 +20,24 @@ internal sealed class EfInboxProcessor<TContext>(TContext context, TimeProvider 
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
         ArgumentNullException.ThrowIfNull(handler);
 
+        // A retrying execution strategy forbids a transaction opened outside its unit, so the whole unit runs inside it. A transient
+        // database fault replays the unit — the handler can run again, as it can after any broker redelivery — and a replay that finds the
+        // inbox row committed (an unknown commit outcome) answers duplicate.
+        var strategy = context.Database.CreateExecutionStrategy();
+        var attempt = 0;
+        return await strategy.ExecuteAsync(
+            async attemptToken =>
+            {
+                if (++attempt > 1)
+                    context.ChangeTracker.Clear(); // a replay starts from what the database holds
+
+                return await ProcessUnitAsync(messageId, handler, attemptToken);
+            },
+            cancellationToken);
+    }
+
+    private async Task<bool> ProcessUnitAsync(string messageId, Func<CancellationToken, ValueTask> handler, CancellationToken cancellationToken)
+    {
         // Fast path: already committed by a prior delivery.
         if (await context.Set<InboxMessageEntity>().AsNoTracking().AnyAsync(entity => entity.MessageId == messageId, cancellationToken))
             return false;
