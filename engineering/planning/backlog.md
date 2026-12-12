@@ -115,7 +115,7 @@ SDK vectors without a group of their own below; each row is the vector's next co
 |---|---|---|
 | Full-row reads and guarded writes in data sessions | feature | `FullRow<T>`, `LoadForUpdate`, write guards A/B, EF converter reflection — phase 3 of the [architecture](../research/data-pipeline/data-session-architecture.md); [test plan](../research/data-pipeline/data-session-test-plan.md) |
 | Soft-delete, tenant and xmin fragments for hand-written Dapper SQL | feature | `SqlRead.Filters<T>()` and `Columns<T>()` over an EF-projected read profile; generated reads already filter |
-| Manual flush and EF savepoint hooks in data sessions | feature | Nested rollback clears the tracker and needs a reload |
+| Manual flush and EF savepoint hooks in data sessions | feature | Nested rollback detaches only touched entities (B2c) |
 | Cache eviction from data-session commit hooks | feature | Verify HybridCache cross-node tag invalidation first — [research 02](../research/data-pipeline/research/02-transactional-cache-coherence.md) |
 | Paging for Dapper reads and whitelisted `?sort=` binding | feature | EF offset and keyset paging ship; Dapper reads and query-string sorting do not |
 | NHibernate mapper for entity specs | feature | EF Core and Dapper mappers ship — [entity specs](../research/data-pipeline/entity-specs.md) |
