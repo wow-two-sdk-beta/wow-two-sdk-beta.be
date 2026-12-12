@@ -202,7 +202,7 @@ publication was recorded in the adoption track. Consumer upgrades are separate.
 |---|---|---|
 | `WoD.Sdk.Beta.Be.Caching` | Meta — HybridCache defaults | planned |
 | `WoD.Sdk.Beta.Be.Caching.Hybrid` | `AddHybridCaching`, `ICacheRepository`, cache key builder and HybridCache adapter | shipped (mono-lib; distributed invalidation remains) |
-| `WoD.Sdk.Beta.Be.Caching.Memory` | `AddInMemoryCaching` | shipped (mono-lib; distributed invalidation remains) |
+| `WoD.Sdk.Beta.Be.Caching.Memory` | `AddInMemoryCaching`, `AddMemoryCacheTags` | shipped (mono-lib; tags evict a group of entries; distributed invalidation lives in `Caching/Invalidation`) |
 | `WoD.Sdk.Beta.Be.Caching.Redis` | `AddRedisDistributedCache` as the optional L2 backend | shipped (mono-lib; distributed invalidation remains) |
 | `WoD.Sdk.Beta.Be.Caching.Postgres` | `AddPostgresDistributedCache` — a PostgreSQL table as `IDistributedCache` and HybridCache L2 (SQL Server cache semantics, upsert, `SKIP LOCKED` sweep job), host section `Caching:Postgres`, its table from the `distributed_cache` migration set | implemented (mono-lib, unreleased) |
 | `WoD.Sdk.Beta.Be.Caching.SqlServer` | SQL Server as L2 backend | planned |

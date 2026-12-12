@@ -13,7 +13,8 @@ public interface ICacheInvalidationHandler
     /// <param name="cancellationToken">Cancels the eviction.</param>
     ValueTask InvalidateTagAsync(string tag, CancellationToken cancellationToken);
 
-    /// <summary>Evicts everything, because notifications may have been missed while disconnected.</summary>
+    /// <summary>Evicts this host's in-process entries only, because notifications may have been missed while disconnected;
+    /// shared tiers stay, kept fresh by the hosts that stayed connected and bounded by entry lifetimes.</summary>
     /// <param name="cancellationToken">Cancels the eviction.</param>
-    ValueTask InvalidateAllAsync(CancellationToken cancellationToken);
+    ValueTask InvalidateLocalAsync(CancellationToken cancellationToken);
 }

@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using WoD.Sdk.Beta.Be.Data.Notifications;
 
 namespace WoD.Sdk.Beta.Be.Caching.Invalidation.Extensions;
 
@@ -53,7 +54,7 @@ public static class CacheInvalidationExtensions
         }
 
         string payload = prefix + value;
-        if (Encoding.UTF8.GetByteCount(payload) > CacheInvalidationConstants.MaxPayloadBytes)
+        if (Encoding.UTF8.GetByteCount(payload) > PostgresNotificationConstants.MaxPayloadBytes)
         {
             throw new ArgumentException("The invalidation payload exceeds PostgreSQL's notification limit.", nameof(value));
         }

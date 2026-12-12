@@ -11,7 +11,7 @@ Namespace root: `WoD.Sdk.Beta.Be.Caching`.
 | `Core/` | `ICacheRepository`, `CacheEntryOptions`, `CacheResult`, `ICacheKeyBuilder` / `CacheKeyBuilder` | Provider-neutral facade + key convention |
 | `Hybrid/` | `AddHybridCaching(configure?)`, `HybridCacheRepository`, `HybridCacheConventionOptions` | HybridCache default (the `ICacheRepository` impl) |
 | `Redis/` | `AddRedisDistributedCache(connStr, instanceName?)` | Redis L2 backend (auto-used by HybridCache) |
-| `Memory/` | `AddInMemoryCaching()` | Plain `IMemoryCache` for trivial cases |
+| `Memory/` | `AddInMemoryCaching()`, `AddMemoryCacheTags()` | Plain `IMemoryCache`, with tags that evict a group of entries ([memory.md](Memory/memory.md)); the shared `IMemoryCache` holds cache only: a reconnect clears it, so state lives in a private `MemoryCache` |
 | `Invalidation/` | `AddPostgresCacheInvalidation(...)`, `PublishCacheKeyInvalidationAsync` | Commit-aware eviction across hosts over PostgreSQL notifications ([invalidation.md](Invalidation/invalidation.md)) |
 
 ## Quickstart
