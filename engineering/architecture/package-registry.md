@@ -253,7 +253,7 @@ publication was recorded in the adoption track. Consumer upgrades are separate.
 | `WoD.Sdk.Beta.Be.Jobs.Hangfire.SqlServer` | Hangfire on SQL Server | planned |
 | `WoD.Sdk.Beta.Be.Jobs.Hangfire.Redis` | Hangfire on Redis | planned |
 | `WoD.Sdk.Beta.Be.Jobs.Batches` | `AddBatchPipeline<TItem, THandler>()` — bounded in-memory pipeline, scoped batch handler, shutdown drain, drop/processed/failed metrics | implemented |
-| `WoD.Sdk.Beta.Be.Jobs.Core` | `AddPeriodicJob<TService>(name, run, configure)` — interval loop (0 = off, read at start), fresh scope per pass, log and continue, pass timeout, fixed delay or rate, pass metrics | implemented (mono-lib, unreleased) |
+| `WoD.Sdk.Beta.Be.Jobs.Core` | `AddPeriodicJob<TService>(name, run, configure)` — interval loop (0 = off until a reload turns it on; options read per pass), fresh scope per pass, `RunWhen` gate, log and continue with failure backoff, pass timeout, fixed delay or rate, pass metrics; `AddPostgresSingleRunnerLease()` + `SingleRunner` — one host runs a job | implemented (mono-lib, unreleased) |
 | `WoD.Sdk.Beta.Be.Jobs.Coravel` | Coravel alt | planned |
 | `WoD.Sdk.Beta.Be.Jobs.NCronJob` | NCronJob alt | planned |
 | `WoD.Sdk.Beta.Be.Comms` | Meta — email + SMS + push abstractions | planned |

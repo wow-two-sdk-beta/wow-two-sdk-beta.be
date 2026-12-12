@@ -103,7 +103,7 @@ SDK vectors without a group of their own below; each row is the vector's next co
 | Workflow, Stateless first | feature | [targets](../architecture/analysis/philosophy/targets.md) §3.10 |
 | Google Cloud Storage adapter | feature | Local, S3 and Azure storage ship |
 | Usage-quota counters in SQL | feature | In-memory and Redis counters ship; a SQL store serves hosts without Redis |
-| Periodic jobs: one runner across replicas, last-success health, failure backoff | feature | Interval jobs ship — [W1](../research/wheelhouse-extractions/wheelhouse-extractions.md#w1--periodic-scoped-jobs); first trigger: a product on two replicas |
+| Periodic jobs: last-success health | feature | Interval jobs, per-pass option reload, the `RunWhen` gate, failure backoff and the single-runner lease ship (B2c) — [W1](../research/wheelhouse-extractions/wheelhouse-extractions.md#w1--periodic-scoped-jobs) |
 | Child processes: output streaming, Windows job objects | feature | Bounded runs ship — [W2](../research/wheelhouse-extractions/wheelhouse-extractions.md#w2--bounded-child-processes); TranscriptForge download progress pulls streaming |
 | Atomic files and upserts: folder fsync, stale-partial sweep, native `ON CONFLICT` upserts | feature | [W4](../research/wheelhouse-extractions/wheelhouse-extractions.md#w4--atomic-file-writes-and-race-safe-upserts) |
 

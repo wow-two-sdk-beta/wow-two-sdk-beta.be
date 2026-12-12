@@ -1,9 +1,11 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WoD.Sdk.Beta.Be.Jobs.Core.BackgroundServices;
+using WoD.Sdk.Beta.Be.Jobs.Core.Leases;
 
 namespace WoD.Sdk.Beta.Be.Jobs.Core;
 
@@ -15,7 +17,7 @@ public static class PeriodicJobServiceCollectionExtensions
     /// <param name="services">The service collection to configure.</param>
     /// <param name="name">The job's unique name; it names the options and tags logs and metrics.</param>
     /// <param name="run">The pass.</param>
-    /// <param name="configure">Sets the interval, cadence, timeout and failure logging; given the root services, so it can read configuration when the host starts.</param>
+    /// <param name="configure">Sets the interval, cadence, timeout, failure backoff, gate and failure logging; given the root services, so it can read configuration; it runs again when the configuration reloads.</param>
     /// <returns>The same <see cref="IServiceCollection"/> for chaining.</returns>
     /// <exception cref="InvalidOperationException">A job with the same name is already registered.</exception>
     public static IServiceCollection AddPeriodicJob<TService>(
@@ -55,7 +57,7 @@ public static class PeriodicJobServiceCollectionExtensions
     /// <param name="services">The service collection to configure.</param>
     /// <param name="name">The job's unique name; it names the options and tags logs and metrics.</param>
     /// <param name="run">The pass, given the pass scope's services.</param>
-    /// <param name="configure">Sets the interval, cadence, timeout and failure logging; given the root services, so it can read configuration when the host starts.</param>
+    /// <param name="configure">Sets the interval, cadence, timeout, failure backoff, gate and failure logging; given the root services, so it can read configuration; it runs again when the configuration reloads.</param>
     /// <returns>The same <see cref="IServiceCollection"/> for chaining.</returns>
     /// <exception cref="InvalidOperationException">A job with the same name is already registered.</exception>
     public static IServiceCollection AddPeriodicJob(
@@ -83,14 +85,18 @@ public static class PeriodicJobServiceCollectionExtensions
 
         options
             .Validate(value => value.InitialDelay >= TimeSpan.Zero, $"Periodic job '{name}': the initial delay cannot be negative.")
+            .Validate(value => value.MaxFailureBackoff is null || value.MaxFailureBackoff >= TimeSpan.Zero, $"Periodic job '{name}': the failure backoff cannot be negative.")
             .ValidateOnStart();
+        services.AddSingleton<IOptionsChangeTokenSource<PeriodicJobOptions>>(
+            provider => new PeriodicJobConfigurationChangeTokenSource(name, provider.GetService<IConfiguration>()));
         services.AddSingleton<IHostedService>(provider => new PeriodicJobBackgroundService(
             name,
             run,
             provider.GetRequiredService<IServiceScopeFactory>(),
             provider.GetRequiredService<IOptionsMonitor<PeriodicJobOptions>>(),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<PeriodicJobBackgroundService>>()));
+            provider.GetRequiredService<ILogger<PeriodicJobBackgroundService>>(),
+            provider.GetService<ISingleRunnerLease>()));
         return services;
     }
 
