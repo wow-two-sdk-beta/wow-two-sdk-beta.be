@@ -33,7 +33,7 @@ publish → exchange "wod.events" (topic, routing key = destination)
 ```
 - **Publish**: `TransportEventBus` → `RabbitMqSendTransport` → `BasicPublishAsync` (JSON body, `wod-event-type` header = assembly-qualified type, `traceparent` propagated, `Persistent` = `Durable`).
 - **Consume**: `RabbitMqReceiveTransport` (prefetch, manual ack) → reconstruct envelope → `EventProcessingPipeline`.
-- **Ack / DLQ**: pipeline → `ctx.AcknowledgeAsync` = `BasicAck`; `ctx.DeadLetterAsync` (retries exhausted) = `BasicNack(requeue:false)` → **native DLX → DLQ**. Unparseable message → nacked to DLQ.
+- **Ack / DLQ**: pipeline → `ctx.AcknowledgeAsync` = `BasicAck`; `ctx.DeadLetterAsync` (retries exhausted) publishes the message to the **dead-letter exchange → DLQ** with the death headers `wod-dl-reason` and `wod-dl-exception-type` (publisher-confirmed on the consume channel), then acks it; if the publish is not confirmed it falls back to `BasicNack(requeue:false)` and the queue's native DLX moves it without the reason. An unparseable message takes the same path with reason `unparseable`. A message with no `message-id` gets a deterministic id (a hash of exchange, routing key, correlation id, timestamp and body), so a redelivery dedupes — set `message-id` on producers, since identical id-less messages collapse into one.
 
 ## Publish semantics
 
@@ -55,7 +55,7 @@ publish → exchange "wod.events" (topic, routing key = destination)
 | `RabbitMqConnection` | lazy shared `IConnection` (singleton) |
 | `RabbitMqSendTransport` | `ISendTransport` — publish to the topic exchange |
 | `RabbitMqReceiveTransport` | `IReceiveTransport` — declare topology + consume → pipeline |
-| `RabbitMqReceiveContext` | `ReceiveContext` — ack / nack→DLX |
+| `RabbitMqReceiveContext` | `ReceiveContext` — ack / publish-to-DLX with death headers + ack |
 | `AddRabbitMqEventBus(…)` | DI registration |
 
 ## NEXT

@@ -65,6 +65,12 @@ internal sealed partial class EventProcessingPipeline(
         {
             throw;
         }
+        catch (Exception ex) when (chainCompleted)
+        {
+            // The handler already ran, so a settlement failure is not a processing failure: dead-lettering would
+            // move a handled message aside. Leave it unsettled — the broker redelivers it and the inbox dedupes.
+            LogSettlementFailed(ex, envelope.MessageId);
+        }
         catch (Exception ex)
         {
             // Acknowledge a successfully rescheduled handler fault without recording a terminal outcome.
@@ -191,6 +197,9 @@ internal sealed partial class EventProcessingPipeline(
 
     [LoggerMessage(EventId = 6012, Level = LogLevel.Warning, Message = "No handler registered for event type {EventType}")]
     private partial void LogNoHandler(string? eventType);
+
+    [LoggerMessage(EventId = 6014, Level = LogLevel.Warning, Message = "Message {MessageId} was handled but its settlement failed; leaving it for the broker to redeliver")]
+    private partial void LogSettlementFailed(Exception exception, string messageId);
 
     [LoggerMessage(EventId = 6013, Level = LogLevel.Error, Message = "Processing exhausted for message {MessageId}; dead-lettering")]
     private partial void LogProcessingFailed(Exception exception, string messageId);

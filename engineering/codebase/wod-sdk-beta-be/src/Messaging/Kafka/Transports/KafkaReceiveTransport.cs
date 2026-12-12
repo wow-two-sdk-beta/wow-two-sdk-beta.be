@@ -108,9 +108,11 @@ internal sealed partial class KafkaReceiveTransport(
             {
                 LogUnparseable();
                 // Don't silently drop — re-produce the raw message to the DLQ topic (so it's recoverable), then advance.
-                _deadLetterProducer!.ProduceAsync(options.DeadLetterTopic, KafkaDeadLetterMapper.Build(result.Message, "unparseable", null), cancellationToken)
-                    .GetAwaiter().GetResult();
-                _consumer!.StoreOffset(result);
+                // A failed produce leaves the offset unstored and seeks back, so a dead-letter outage stalls this record, not the consumer.
+                if (TryDeadLetterUnparseable(result, cancellationToken))
+                    _consumer!.StoreOffset(result);
+                else
+                    Redeliver(result, cancellationToken);
                 continue;
             }
 
@@ -127,9 +129,48 @@ internal sealed partial class KafkaReceiveTransport(
             }
             catch (Exception ex)
             {
-                LogProcessingError(ex); // offset not stored → message is re-consumed (deduped by the inbox)
+                // The pipeline rethrows only when it could not settle the message (its dead-letter produce failed).
+                // The consumer's position has already moved past the record, so seek back: the next Consume returns it again (deduped by the inbox).
+                LogProcessingError(ex);
+                Redeliver(result, cancellationToken);
             }
         }
+    }
+
+    /// <summary>Re-produce an unparseable record to the dead-letter topic; false when the produce failed.</summary>
+    private bool TryDeadLetterUnparseable(ConsumeResult<string, byte[]> result, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _deadLetterProducer!.ProduceAsync(options.DeadLetterTopic, KafkaDeadLetterMapper.Build(result.Message, "unparseable", null), cancellationToken)
+                .GetAwaiter().GetResult();
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            LogDeadLetterFailed(ex);
+            return false;
+        }
+    }
+
+    /// <summary>Move the consumer back to <paramref name="result"/> and wait out the redelivery backoff, so the loop picks the same record up again.</summary>
+    private void Redeliver(ConsumeResult<string, byte[]> result, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _consumer!.Seek(result.TopicPartitionOffset);
+        }
+        catch (KafkaException ex)
+        {
+            LogSeekFailed(ex); // partition revoked meanwhile: the group resumes from the last committed offset
+        }
+
+        if (options.RedeliveryBackoff > TimeSpan.Zero)
+            cancellationToken.WaitHandle.WaitOne(options.RedeliveryBackoff);
     }
 
     public ValueTask StopAsync(CancellationToken cancellationToken) => DisposeAsync();
@@ -147,7 +188,7 @@ internal sealed partial class KafkaReceiveTransport(
 
         return new EventEnvelopeModel
         {
-            MessageId = headers.TryGetValue(MessageHeaderConstants.MessageId, out var id) ? id : Guid.NewGuid().ToString("N"),
+            MessageId = ReadOptional(headers, MessageHeaderConstants.MessageId) ?? FallbackMessageId.Kafka(result.Topic, result.Partition.Value, result.Offset.Value),
             Body = body,
             BodyType = eventType,
             Destination = result.Topic,
@@ -215,8 +256,14 @@ internal sealed partial class KafkaReceiveTransport(
     [LoggerMessage(EventId = 6402, Level = LogLevel.Warning, Message = "Discarding unparseable Kafka message")]
     private partial void LogUnparseable();
 
-    [LoggerMessage(EventId = 6403, Level = LogLevel.Error, Message = "Kafka message processing failed; offset not advanced (will re-consume)")]
+    [LoggerMessage(EventId = 6403, Level = LogLevel.Error, Message = "Kafka message processing failed; seeking back to re-consume it after the backoff")]
     private partial void LogProcessingError(Exception exception);
+
+    [LoggerMessage(EventId = 6405, Level = LogLevel.Error, Message = "Kafka dead-letter produce failed for an unparseable message; seeking back to retry it")]
+    private partial void LogDeadLetterFailed(Exception exception);
+
+    [LoggerMessage(EventId = 6406, Level = LogLevel.Warning, Message = "Kafka seek back failed; the group resumes from the last committed offset")]
+    private partial void LogSeekFailed(Exception exception);
 
     [LoggerMessage(EventId = 6404, Level = LogLevel.Information, Message = "Subscribing to Kafka topics {Topics}")]
     private partial void LogSubscribed(IReadOnlyList<string> topics);

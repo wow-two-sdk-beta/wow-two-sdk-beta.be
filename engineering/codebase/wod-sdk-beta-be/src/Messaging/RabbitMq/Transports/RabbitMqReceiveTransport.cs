@@ -190,7 +190,10 @@ internal sealed partial class RabbitMqReceiveTransport(
         // Armed before anything can fail, so a death during setup signals the next wait rather than one already consumed.
         _consumerLost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var channel = await conn.CreateChannelAsync(cancellationToken: cancellationToken);
+        // Publisher confirms on: a dead-letter publish from this channel is awaited until the broker confirms it.
+        var channel = await conn.CreateChannelAsync(
+            new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true),
+            cancellationToken);
         channel.ChannelShutdownAsync += OnChannelShutdownAsync;
 
         // Publish the channel before the topology work, so the next attempt's CloseChannelAsync releases it.
@@ -225,15 +228,21 @@ internal sealed partial class RabbitMqReceiveTransport(
             var consumer = new AsyncEventingBasicConsumer(channel);
             consumer.ReceivedAsync += async (_, delivery) =>
             {
-                var envelope = TryReconstruct(delivery);
+                // The body buffer is only valid until this handler returns; a pooled-buffer reader would corrupt a later dead-letter publish.
+                var settled = new BasicDeliverEventArgs(
+                    delivery.ConsumerTag, delivery.DeliveryTag, delivery.Redelivered, delivery.Exchange, delivery.RoutingKey,
+                    delivery.BasicProperties, delivery.Body.ToArray(), delivery.CancellationToken);
+                var deadLetterRoutingKey = perEndpointDeadLetter ? endpoint.DeadLetterQueue : string.Empty;
+
+                var envelope = TryReconstruct(settled);
                 if (envelope is null)
                 {
-                    LogUnparseable(delivery.BasicProperties.MessageId);
-                    await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false, cancellationToken);
+                    LogUnparseable(settled.BasicProperties.MessageId);
+                    await RabbitMqDeadLetterPublisher.DeadLetterAsync(channel, settled, opt.DeadLetterExchange, deadLetterRoutingKey, "unparseable", null, cancellationToken);
                     return;
                 }
 
-                await onMessage(new RabbitMqReceiveContext(envelope, channel, delivery.DeliveryTag), cancellationToken);
+                await onMessage(new RabbitMqReceiveContext(envelope, channel, settled, opt.DeadLetterExchange, deadLetterRoutingKey), cancellationToken);
             };
 
             consumer.UnregisteredAsync += OnConsumerUnregisteredAsync;
@@ -441,7 +450,7 @@ internal sealed partial class RabbitMqReceiveTransport(
         return DisposeAsync();
     }
 
-    private EventEnvelopeModel? TryReconstruct(BasicDeliverEventArgs delivery)
+    internal EventEnvelopeModel? TryReconstruct(BasicDeliverEventArgs delivery)
     {
         var headers = DecodeHeaders(delivery.BasicProperties.Headers);
         if (!headers.TryGetValue(MessageHeaderConstants.EventType, out var typeName) || typeResolver.ResolveType(typeName) is not { } eventType)
@@ -454,7 +463,14 @@ internal sealed partial class RabbitMqReceiveTransport(
 
         return new EventEnvelopeModel
         {
-            MessageId = delivery.BasicProperties.MessageId ?? Guid.NewGuid().ToString("N"),
+            MessageId = delivery.BasicProperties.MessageId is { Length: > 0 } messageId
+                ? messageId
+                : FallbackMessageId.RabbitMq(
+                    delivery.Exchange,
+                    delivery.RoutingKey,
+                    delivery.BasicProperties.CorrelationId,
+                    delivery.BasicProperties.IsTimestampPresent() ? delivery.BasicProperties.Timestamp.UnixTime : 0,
+                    delivery.Body.Span),
             Body = body,
             BodyType = eventType,
             Destination = delivery.RoutingKey,

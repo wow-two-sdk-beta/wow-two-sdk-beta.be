@@ -229,7 +229,7 @@ internal sealed partial class AzureServiceBusReceiveTransport(
         Func<ReceiveContext, CancellationToken, ValueTask> onMessage,
         CancellationToken cancellationToken)
     {
-        var envelope = TryReconstruct(message);
+        var envelope = TryReconstruct(message, receiver.EntityPath);
         if (envelope is null)
         {
             // Native DLQ preserves the unparseable message with its reason attached instead of dropping it.
@@ -254,7 +254,7 @@ internal sealed partial class AzureServiceBusReceiveTransport(
         }
     }
 
-    private EventEnvelopeModel? TryReconstruct(ServiceBusReceivedMessage message)
+    internal EventEnvelopeModel? TryReconstruct(ServiceBusReceivedMessage message, string entityPath)
     {
         var headers = DecodeHeaders(message.ApplicationProperties);
         if (!headers.TryGetValue(AzureServiceBusHeaderConstants.EventType, out var typeName) || typeResolver.ResolveType(typeName) is not { } eventType)
@@ -268,8 +268,8 @@ internal sealed partial class AzureServiceBusReceiveTransport(
 
         return new EventEnvelopeModel
         {
-            // Native property, then the reserved header; a fresh GUID last, since an unchosen id disables inbox dedupe.
-            MessageId = FirstNonEmpty(message.MessageId, ReadOptional(headers, MessageHeaderConstants.MessageId)) ?? Guid.NewGuid().ToString("N"),
+            // Native property, then the reserved header; the entity path and sequence number last (the sequence is unique per entity only), since a random id per delivery disables inbox dedupe.
+            MessageId = FirstNonEmpty(message.MessageId, ReadOptional(headers, MessageHeaderConstants.MessageId)) ?? FallbackMessageId.ServiceBus(entityPath, message.SequenceNumber),
             Body = body,
             BodyType = eventType,
 

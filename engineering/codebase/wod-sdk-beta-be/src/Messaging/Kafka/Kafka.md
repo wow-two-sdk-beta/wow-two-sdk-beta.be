@@ -28,6 +28,8 @@ builder.Services.AddKafkaEventBus(o =>
 - **Publish**: `TransportEventBus` → `KafkaSendTransport` → `ProduceAsync` (JSON body, `wod-event-type` + `wod-message-id` + `traceparent` headers, key = `PartitionKey ?? MessageId`).
 - **Consume**: `KafkaReceiveTransport` — `Subscribe(Topic)`, poll loop (`Consume(500ms)`), reconstruct envelope → `EventProcessingPipeline`. `EnableAutoCommit=true` + `EnableAutoOffsetStore=false` → we `StoreOffset` on settle (commit on ack).
 - **Ack**: `ctx.Acknowledge` → `StoreOffset` (offset committed by the auto-committer).
+- **Unsettled record** — when the pipeline cannot settle a record (its dead-letter produce failed, or an unparseable record's produce failed), the loop does **not** store the offset: it `Seek`s back to the record and waits `KafkaOptions.RedeliveryBackoff` (1 s), so the next poll returns the same record and a dead-letter outage stalls that record, not the consumer. Merely not storing the offset would not re-consume it, because the consumer's position has already moved on.
+- **Message id** — a record with no `wod-message-id` header gets `kafka:{topic}:{partition}:{offset}`, so a re-consumed record keeps its id and the inbox dedupes it.
 - **DLQ (emulated)**: `ctx.DeadLetter` (retries exhausted) → re-produce the original message to `DeadLetterTopic`, then `StoreOffset` (advance past the poison message).
 
 ## Destination routing rollout

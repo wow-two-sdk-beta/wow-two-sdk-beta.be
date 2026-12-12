@@ -19,6 +19,7 @@ public static class ScannedHandlerDependenciesExtensions
 
         services.TryAddSingleton<EventCollector>();
         services.TryAddSingleton<ConcurrencyProbe>();
+        services.TryAddSingleton<RedeliveryProbe>();
 
         return services;
     }

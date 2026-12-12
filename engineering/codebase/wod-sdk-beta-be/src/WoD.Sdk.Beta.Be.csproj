@@ -40,6 +40,11 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The fallback message id of each broker transport is decided inside its internal TryReconstruct; the messaging suite drives it there. -->
+    <InternalsVisibleTo Include="WoD.Sdk.Beta.Be.Messaging.Tests" />
+  </ItemGroup>
+
   <!-- The web-free data-contracts seam (IDbConnectionFactory, entity/repository interfaces). Referencing it
        (not globbing it) keeps a single type identity so every consumer of IDbConnectionFactory still resolves. -->
   <ItemGroup>

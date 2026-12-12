@@ -36,7 +36,7 @@ builder.Services.AddNatsEventBus(o =>
 - **Consume**: `NatsReceiveTransport` provisions stream + durable consumer, then an async `ConsumeAsync<byte[]>`
   loop reconstructs the envelope → `EventProcessingPipeline`.
 - **Ack**: `ctx.Acknowledge` → `msg.AckAsync()`.
-- **DLQ (emulated)**: `ctx.DeadLetter` (retries exhausted) → re-publish the original to `DeadLetterSubject`, then ack
+- **DLQ (emulated)**: `ctx.DeadLetter` (retries exhausted) → re-publish the original to `DeadLetterSubject`, then ack. An unparseable message takes the same path; if its dead-letter publish fails the message is `Nak`ed with a 5 s delay and the consume loop keeps running. A message with no `wod-message-id` gets `nats:{stream}:{stream sequence}`; the stream metadata is always present on a delivery from the JetStream consumer this transport reads, and the only other case (a delivery without it) gets `nats:{sha-256 of subject and body}`, still stable across a redelivery
   the poison message so JetStream stops redelivering it.
 - **Crash safety-net**: an unhandled failure leaves the message unacked → JetStream redelivers after `AckWait`
   (capped by `MaxDeliver`); the SDK inbox dedupes the replay.

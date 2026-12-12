@@ -93,10 +93,7 @@ internal sealed partial class NatsReceiveTransport(
                 if (envelope is null)
                 {
                     LogUnparseable();
-                    // Don't silently drop — re-publish the raw message to the dead-letter subject, then ack.
-                    var deadLetterHeaders = NatsWireFormatMapper.BuildDeadLetterHeaders(message.Headers, "unparseable", null);
-                    await _js!.PublishAsync(options.DeadLetterSubject, message.Data ?? [], headers: deadLetterHeaders, cancellationToken: cancellationToken);
-                    await message.AckAsync(cancellationToken: cancellationToken);
+                    await DeadLetterUnparseableAsync(message, cancellationToken);
                     continue;
                 }
 
@@ -121,6 +118,32 @@ internal sealed partial class NatsReceiveTransport(
             // shutdown
         }
     }
+
+    /// <summary>Re-publish an unparseable message to the dead-letter subject, then ack; on a failed publish, nak with a delay so the server redelivers it and the consumer keeps running.</summary>
+    private async ValueTask DeadLetterUnparseableAsync(NatsJSMsg<byte[]> message, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Don't silently drop — re-publish the raw message to the dead-letter subject, then ack.
+            var deadLetterHeaders = NatsWireFormatMapper.BuildDeadLetterHeaders(message.Headers, "unparseable", null);
+            await _js!.PublishAsync(options.DeadLetterSubject, message.Data ?? [], headers: deadLetterHeaders, cancellationToken: cancellationToken);
+            await message.AckAsync(cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogDeadLetterFailed(ex);
+            try
+            {
+                await message.NakAsync(delay: DeadLetterRetryDelay, cancellationToken: cancellationToken);
+            }
+            catch (Exception nakEx) when (nakEx is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                LogDeadLetterFailed(nakEx); // unsettled: the server redelivers after AckWait
+            }
+        }
+    }
+
+    private static readonly TimeSpan DeadLetterRetryDelay = TimeSpan.FromSeconds(5);
 
     public async ValueTask StopAsync(CancellationToken cancellationToken)
     {
@@ -162,7 +185,8 @@ internal sealed partial class NatsReceiveTransport(
 
         return new EventEnvelopeModel
         {
-            MessageId = headers.TryGetValue(MessageHeaderConstants.MessageId, out var id) ? id : Guid.NewGuid().ToString("N"),
+            MessageId = ReadOptional(headers, MessageHeaderConstants.MessageId)
+                ?? (message.Metadata is { } metadata ? FallbackMessageId.Nats(metadata.Stream, metadata.Sequence.Stream) : FallbackMessageId.NatsUnsequenced(message.Subject, data)),
             Body = body,
             BodyType = eventType,
             Destination = message.Subject,
@@ -199,6 +223,9 @@ internal sealed partial class NatsReceiveTransport(
 
     [LoggerMessage(EventId = 6502, Level = LogLevel.Error, Message = "NATS message processing failed; not acknowledged (will redeliver)")]
     private partial void LogProcessingError(Exception exception);
+
+    [LoggerMessage(EventId = 6504, Level = LogLevel.Error, Message = "NATS dead-letter publish failed for an unparseable message; it is redelivered after a delay")]
+    private partial void LogDeadLetterFailed(Exception exception);
 
     [LoggerMessage(EventId = 6503, Level = LogLevel.Information, Message = "Consuming NATS subjects {Subjects}")]
     private partial void LogConsumeSubjects(IReadOnlyList<string> subjects);
