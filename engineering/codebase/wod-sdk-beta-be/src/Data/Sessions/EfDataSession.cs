@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using WoD.Sdk.Beta.Be.Data.Abstractions;
+using WoD.Sdk.Beta.Be.Data.EntityFrameworkCore.Tracking;
 
 namespace WoD.Sdk.Beta.Be.Data.Sessions;
 
@@ -57,6 +58,7 @@ internal sealed class EfDataSession<TContext> : IDataSession where TContext : Db
             }
 
             string? savepoint = null;
+            ChangeTrackerCheckpoint? checkpoint = null;
             if (State == DataSessionState.Idle)
             {
                 if (_context.Database.CurrentTransaction is not null
@@ -78,9 +80,10 @@ internal sealed class EfDataSession<TContext> : IDataSession where TContext : Db
                 await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
                 savepoint = "sdk_unit_" + (++_sequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 await _transaction.CreateSavepointAsync(savepoint, cancellationToken).ConfigureAwait(false);
+                checkpoint = ChangeTrackerCheckpoint.Capture(_context);
             }
 
-            var unit = new DataUnit(CompleteAsync, AbandonAsync) { Savepoint = savepoint };
+            var unit = new DataUnit(CompleteAsync, AbandonAsync) { Savepoint = savepoint, Checkpoint = checkpoint };
             _units.Add(unit);
             return unit;
         }
@@ -186,25 +189,31 @@ internal sealed class EfDataSession<TContext> : IDataSession where TContext : Db
         {
             return;
         }
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        {
+            _logger.DisposedWhileBusy(); // never throw from disposal: the context's own disposal ends the transaction
+            return;
+        }
         Func<CancellationToken, ValueTask>[] actions = [];
-        Enter();
         try
         {
             if (_commitOutcomeUnknown)
             {
                 await CleanupUnknownCommitAsync().ConfigureAwait(false);
-                return;
             }
-            if (_transaction is not null)
+            else if (_transaction is not null)
             {
                 using var cleanup = new CancellationTokenSource(_options.RollbackTimeout);
                 try
                 {
                     await _transaction.RollbackAsync(cleanup.Token).ConfigureAwait(false);
                 }
+                catch (Exception exception)
+                {
+                    _logger.TransactionCleanupFailed(exception, State);
+                }
                 finally
                 {
-                    _context.ChangeTracker.Clear();
                     await DisposeTransactionAsync().ConfigureAwait(false);
                     actions = _units.SelectMany(unit => unit.RollbackHooks).ToArray();
                     foreach (DataUnit unit in _units)
@@ -212,8 +221,13 @@ internal sealed class EfDataSession<TContext> : IDataSession where TContext : Db
                         unit.Settled = true;
                     }
                     _units.Clear();
+                    _context.ChangeTracker.Clear(); // last: a disposed context throws here, after the bookkeeping is done
                 }
             }
+        }
+        catch (Exception exception)
+        {
+            _logger.TransactionCleanupFailed(exception, State);
         }
         finally
         {
@@ -278,12 +292,14 @@ internal sealed class EfDataSession<TContext> : IDataSession where TContext : Db
                 return;
             }
             using var cleanup = new CancellationTokenSource(_options.RollbackTimeout);
+            bool savepointRolledBack = false;
             try
             {
                 if (unit.Savepoint is not null && State != DataSessionState.Faulted)
                 {
                     await _transaction!.RollbackToSavepointAsync(unit.Savepoint, cleanup.Token).ConfigureAwait(false);
                     await _transaction.ReleaseSavepointAsync(unit.Savepoint, cleanup.Token).ConfigureAwait(false);
+                    savepointRolledBack = true;
                 }
                 else
                 {
@@ -300,7 +316,14 @@ internal sealed class EfDataSession<TContext> : IDataSession where TContext : Db
             finally
             {
                 // The database rollback does not restore entity snapshots or store-generated concurrency values.
-                _context.ChangeTracker.Clear();
+                if (savepointRolledBack)
+                {
+                    RestoreTracker(unit);
+                }
+                else
+                {
+                    _context.ChangeTracker.Clear();
+                }
             }
             if (State == DataSessionState.RolledBack)
             {
@@ -324,6 +347,19 @@ internal sealed class EfDataSession<TContext> : IDataSession where TContext : Db
         finally
         {
             Exit();
+        }
+    }
+
+    private void RestoreTracker(DataUnit unit)
+    {
+        try
+        {
+            unit.Checkpoint!.Restore();
+        }
+        catch (Exception exception)
+        {
+            _context.ChangeTracker.Clear();
+            _logger.TrackerRestoreFailed(exception);
         }
     }
 
@@ -361,13 +397,13 @@ internal sealed class EfDataSession<TContext> : IDataSession where TContext : Db
         }
         finally
         {
-            _context.ChangeTracker.Clear();
             await DisposeTransactionAsync().ConfigureAwait(false);
             foreach (DataUnit unit in _units)
             {
                 unit.Settled = true;
             }
             _units.Clear();
+            _context.ChangeTracker.Clear(); // last: a disposed context throws here, after the bookkeeping is done
         }
     }
 

@@ -17,12 +17,17 @@ cleanup cancellation budget. A completed or failed session cannot start another 
 Open another DI scope for another transaction. Operations are sequential, like `DbContext`.
 An external transaction on the selected context is rejected rather than silently adopted.
 
-Nested units flush the parent's pending changes before creating a savepoint. Completion releases
-only that savepoint. Abandonment rolls back to it and clears the EF tracker: old object references
-must be reloaded before further writes. Parent database writes and parent hooks survive.
-This explicit recovery contract replaces automatic object-graph snapshot restoration, which
-cannot safely reconstruct arbitrary owned graphs, navigation collections or external references.
+Nested units flush the parent's pending changes and record a [tracker checkpoint](../EntityFrameworkCore/Tracking/tracking.md)
+before creating a savepoint. Completion releases only that savepoint. Abandonment rolls back to it and detaches
+only the entities the nested work added, changed, deleted or reached; entities it never touched stay tracked, so a
+later edit to them is still saved. The detached ones must be reloaded before further writes. Parent database writes and
+parent hooks survive. Values are never restored: the checkpoint detaches rather than reconstructs arbitrary owned graphs,
+navigation collections or external references. If the restore itself fails, the tracker is cleared and event 3305 is logged.
+A root abandonment, a faulted session or a failed rollback still clears the whole tracker.
 Units settle in reverse opening order. Nesting is bounded by `MaxDepth`.
+
+`DisposeAsync` never throws: a failed or timed-out rollback is logged (3301) and the hooks still run. Disposing while
+another session operation is running logs 3304 and returns, leaving the transaction to the context's disposal.
 
 ## Connections
 
@@ -72,6 +77,8 @@ await using (var lease = await session.OpenConnectionAsync(connectionFactory, ct
 await session.OnCommittedAsync(token => cache.RemoveAsync(cacheKey, token), cacheKey);
 await unit.CompleteAsync(ct);
 ```
+
+Library code that cannot rely on a host's `AddDataSession` uses [`DbContext.InTransactionAsync`](../EntityFrameworkCore/Transactions/transactions.md): it joins the current transaction through a savepoint or begins its own.
 
 Full-row Dapper-to-EF materialization, graph merging, manual repository flush mode, cache adapters,
 and arbitrary external savepoints are outside this contract. The larger data-vector design retains

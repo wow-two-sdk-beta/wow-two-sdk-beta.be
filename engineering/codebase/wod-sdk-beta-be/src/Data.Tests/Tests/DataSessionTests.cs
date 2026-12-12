@@ -77,7 +77,8 @@ public sealed class DataSessionTests(DataTestDb testDb)
         var context = scope.ServiceProvider.GetRequiredService<DataTestDbContext>();
         var events = new List<string>();
         await using var outer = await session.BeginAsync();
-        context.Widgets.Add(Widget("outer"));
+        var outerWidget = Widget("outer");
+        context.Widgets.Add(outerWidget);
         await session.OnCommittedAsync(_ => { events.Add("outer"); return ValueTask.CompletedTask; }, "same");
         await using (var inner = await session.BeginAsync())
         {
@@ -88,12 +89,66 @@ public sealed class DataSessionTests(DataTestDb testDb)
             session.OnRolledBack(_ => { events.Add("rollback"); return ValueTask.CompletedTask; });
             await inner.AbandonAsync();
         }
-        Assert.Empty(context.ChangeTracker.Entries());
+        var kept = Assert.Single(context.ChangeTracker.Entries<Widget>());
+        Assert.Same(outerWidget, kept.Entity);
+        Assert.Equal(EntityState.Unchanged, kept.State);
         Assert.Equal(1, session.Depth);
         await outer.CompleteAsync();
         Assert.Equal("rollback,outer", string.Join(',', events));
         await using var observer = TestDb.NewContext();
         Assert.Equal("outer", (await observer.Widgets.SingleAsync()).Name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NestedRollback_ShouldKeepTheParentsUntouchedEntities_SoALaterEditIsSaved(bool pooled)
+    {
+        await using var provider = Build(pooled);
+        await using var scope = provider.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDataSession>();
+        var context = scope.ServiceProvider.GetRequiredService<DataTestDbContext>();
+        await using var outer = await session.BeginAsync();
+        var outerWidget = Widget("outer");
+        context.Widgets.Add(outerWidget);
+        await using (var inner = await session.BeginAsync())
+        {
+            context.Widgets.Add(Widget("inner"));
+            await context.SaveChangesAsync();
+            await inner.AbandonAsync();
+        }
+        outerWidget.Name = "edited-after-the-nested-failure";
+        await outer.CompleteAsync();
+        await using var observer = TestDb.NewContext();
+        Assert.Equal("edited-after-the-nested-failure", (await observer.Widgets.SingleAsync()).Name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NestedRollback_ShouldDetachAParentEntityTheChildChanged(bool pooled)
+    {
+        await using var provider = Build(pooled);
+        await using var scope = provider.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<IDataSession>();
+        var context = scope.ServiceProvider.GetRequiredService<DataTestDbContext>();
+        await using var outer = await session.BeginAsync();
+        var touched = Widget("touched");
+        var untouched = Widget("untouched");
+        context.Widgets.AddRange(touched, untouched);
+        await using (var inner = await session.BeginAsync())
+        {
+            touched.Name = "changed-by-the-child";
+            await context.SaveChangesAsync();
+            await inner.AbandonAsync();
+        }
+        Assert.Equal(EntityState.Detached, context.Entry(touched).State);
+        Assert.Equal(EntityState.Unchanged, context.Entry(untouched).State);
+        await outer.CompleteAsync();
+        await using var observer = TestDb.NewContext();
+        var rows = await observer.Widgets.ToDictionaryAsync(widget => widget.Id, widget => widget.Name);
+        Assert.Equal("touched", rows[touched.Id]);
+        Assert.Equal("untouched", rows[untouched.Id]);
     }
 
     [Theory]

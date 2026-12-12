@@ -1,3 +1,5 @@
+using WoD.Sdk.Beta.Be.Data.EntityFrameworkCore.Tracking;
+
 namespace WoD.Sdk.Beta.Be.Data.Sessions;
 
 /// <summary>Owns one session boundary and its deferred callbacks.</summary>
@@ -6,6 +8,7 @@ internal sealed class DataUnit(
     Func<DataUnit, ValueTask> abandon) : IDataUnit
 {
     internal string? Savepoint { get; init; }
+    internal ChangeTrackerCheckpoint? Checkpoint { get; init; }
     internal bool Settled { get; set; }
     internal List<DataSessionHook> CommitHooks { get; } = [];
     internal List<Func<CancellationToken, ValueTask>> RollbackHooks { get; } = [];
