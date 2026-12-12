@@ -4,9 +4,10 @@ namespace WoD.Sdk.Beta.Be.Jobs.Core.PersonOperations;
 
 /// <summary>Provides the in-process tracker: the running leases and the signals still remembered, both under one lock.</summary>
 /// <param name="options">How long a signal is remembered.</param>
+/// <param name="relay">Carries each signal heard here to the other replicas.</param>
 /// <param name="time">The clock signals age by.</param>
 /// <param name="logger">Records a token callback that threw.</param>
-internal sealed class PersonOperationTracker(PersonOperationOptions options, TimeProvider time, ILogger<PersonOperationTracker> logger) : IPersonOperationTracker
+internal sealed class PersonOperationTracker(PersonOperationOptions options, IPersonOperationSignalRelay relay, TimeProvider time, ILogger<PersonOperationTracker> logger) : IPersonOperationTracker
 {
     private readonly Lock _lock = new();
 
@@ -40,19 +41,47 @@ internal sealed class PersonOperationTracker(PersonOperationOptions options, Tim
     }
 
     /// <inheritdoc />
-    public int SessionEnded(string sessionId, string subject)
+    public ValueTask<int> SessionEndedAsync(string sessionId, string subject, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
-        return Apply(new PersonOperationSignal { Reason = PersonOperationCancelReasonConstants.SessionEnded, Subject = subject, SessionId = sessionId });
+        return ApplyAndRelayAsync(new PersonOperationSignal { Reason = PersonOperationCancelReasonConstants.SessionEnded, Subject = subject, SessionId = sessionId }, cancellationToken);
     }
 
     /// <inheritdoc />
-    public int AccessLost(string subject, string organizationId)
+    public ValueTask<int> AccessLostAsync(string subject, string organizationId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         ArgumentException.ThrowIfNullOrWhiteSpace(organizationId);
-        return Apply(new PersonOperationSignal { Reason = PersonOperationCancelReasonConstants.AccessLost, Subject = subject, OrganizationId = organizationId });
+        return ApplyAndRelayAsync(new PersonOperationSignal { Reason = PersonOperationCancelReasonConstants.AccessLost, Subject = subject, OrganizationId = organizationId }, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public int ApplyRelayed(PersonOperationSignal signal)
+    {
+        ArgumentNullException.ThrowIfNull(signal);
+        ArgumentException.ThrowIfNullOrWhiteSpace(signal.Subject);
+        switch (signal.Reason)
+        {
+            case PersonOperationCancelReasonConstants.SessionEnded:
+                ArgumentException.ThrowIfNullOrWhiteSpace(signal.SessionId);
+                break;
+            case PersonOperationCancelReasonConstants.AccessLost:
+                ArgumentException.ThrowIfNullOrWhiteSpace(signal.OrganizationId);
+                break;
+            default:
+                throw new ArgumentException($"Unknown person-operation signal reason '{signal.Reason}'.", nameof(signal));
+        }
+
+        return Apply(signal);
+    }
+
+    /// <summary>Applies the signal here first, so a failing relay never leaves the operations here running; then relays it.</summary>
+    private async ValueTask<int> ApplyAndRelayAsync(PersonOperationSignal signal, CancellationToken cancellationToken)
+    {
+        var cancelled = Apply(signal);
+        await relay.SendAsync(signal, cancellationToken).ConfigureAwait(false);
+        return cancelled;
     }
 
     /// <summary>Remembers the signal, then cancels what it reaches outside the lock, since a token callback runs arbitrary work.</summary>

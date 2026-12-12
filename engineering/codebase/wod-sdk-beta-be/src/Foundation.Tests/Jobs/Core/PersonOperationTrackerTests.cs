@@ -29,74 +29,74 @@ public sealed class PersonOperationTrackerTests : IDisposable
     }
 
     [Fact]
-    public void Default_ShouldContinueOnSignOut_AndCancelOnAccessLoss()
+    public async Task Default_ShouldContinueOnSignOut_AndCancelOnAccessLoss()
     {
         var tracker = Tracker();
         using var lease = tracker.Begin(Operation());
 
-        tracker.SessionEnded(Session, Person).Should().Be(0);
+        (await tracker.SessionEndedAsync(Session, Person)).Should().Be(0);
         lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
         lease.CancelReason.Should().BeNull();
 
-        tracker.AccessLost(Person, Organization).Should().Be(1);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(1);
         lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
         lease.CancelReason.Should().Be("access_lost");
     }
 
     [Fact]
-    public void LiveOperation_TiedToASession_ShouldCancelOnThatSignOutOnly()
+    public async Task LiveOperation_TiedToASession_ShouldCancelOnThatSignOutOnly()
     {
         var tracker = Tracker();
         using var lease = tracker.Begin(Operation() with { SessionId = Session });
 
-        tracker.SessionEnded("session-2", Person).Should().Be(0, "another sign-in of the same person ended");
+        (await tracker.SessionEndedAsync("session-2", Person)).Should().Be(0, "another sign-in of the same person ended");
         lease.CancelReason.Should().BeNull();
 
-        tracker.SessionEnded(Session, Person).Should().Be(1);
+        (await tracker.SessionEndedAsync(Session, Person)).Should().Be(1);
         lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
         lease.CancelReason.Should().Be("session_ended");
     }
 
     [Fact]
-    public void Operation_TiedToASession_ShouldContinue_WhenItDeclaredContinue()
+    public async Task Operation_TiedToASession_ShouldContinue_WhenItDeclaredContinue()
     {
         var tracker = Tracker();
         using var lease = tracker.Begin(Operation() with { SessionId = Session, OnSessionEnded = PersonOperationReaction.Continue });
 
-        tracker.SessionEnded(Session, Person).Should().Be(0);
+        (await tracker.SessionEndedAsync(Session, Person)).Should().Be(0);
 
         lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
     }
 
     [Fact]
-    public void OnSessionEndedCancel_WithNoSession_ShouldMatchBySubject()
+    public async Task OnSessionEndedCancel_WithNoSession_ShouldMatchBySubject()
     {
         var tracker = Tracker();
         using var lease = tracker.Begin(Operation() with { OnSessionEnded = PersonOperationReaction.Cancel });
 
-        tracker.SessionEnded(Session, "person-2").Should().Be(0);
+        (await tracker.SessionEndedAsync(Session, "person-2")).Should().Be(0);
         lease.CancelReason.Should().BeNull();
 
-        tracker.SessionEnded(Session, Person).Should().Be(1);
+        (await tracker.SessionEndedAsync(Session, Person)).Should().Be(1);
         lease.CancelReason.Should().Be("session_ended");
     }
 
     [Fact]
-    public void AnotherPerson_ShouldStayUntouched()
+    public async Task AnotherPerson_ShouldStayUntouched()
     {
         var tracker = Tracker();
         using var mine = tracker.Begin(Operation() with { OnSessionEnded = PersonOperationReaction.Cancel, OrganizationId = Organization });
         using var theirs = tracker.Begin(Operation() with { Subject = "person-2", OnSessionEnded = PersonOperationReaction.Cancel, OrganizationId = Organization, SessionId = "session-2" });
 
-        tracker.SessionEnded(Session, Person).Should().Be(1);
-        tracker.AccessLost(Person, Organization).Should().Be(0, "the person's own operation is already cancelled");
+        (await tracker.SessionEndedAsync(Session, Person)).Should().Be(1);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0, "the person's own operation is already cancelled");
 
         mine.CancellationToken.IsCancellationRequested.Should().BeTrue();
         theirs.CancellationToken.IsCancellationRequested.Should().BeFalse();
     }
 
     [Fact]
-    public void AccessLost_ShouldMatchTheOrganization_OrTheSubjectAloneWithNone()
+    public async Task AccessLost_ShouldMatchTheOrganization_OrTheSubjectAloneWithNone()
     {
         var tracker = Tracker();
         using var inOrganization = tracker.Begin(Operation() with { OrganizationId = Organization });
@@ -104,7 +104,7 @@ public sealed class PersonOperationTrackerTests : IDisposable
         using var noOrganization = tracker.Begin(Operation());
         using var blankOrganization = tracker.Begin(Operation() with { OrganizationId = "" });
 
-        tracker.AccessLost(Person, Organization).Should().Be(3);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(3);
 
         inOrganization.CancellationToken.IsCancellationRequested.Should().BeTrue();
         elsewhere.CancellationToken.IsCancellationRequested.Should().BeFalse();
@@ -113,18 +113,18 @@ public sealed class PersonOperationTrackerTests : IDisposable
     }
 
     [Fact]
-    public void OnAccessLostContinue_ShouldKeepRunning()
+    public async Task OnAccessLostContinue_ShouldKeepRunning()
     {
         var tracker = Tracker();
         using var lease = tracker.Begin(Operation() with { OnAccessLost = PersonOperationReaction.Continue });
 
-        tracker.AccessLost(Person, Organization).Should().Be(0);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0);
 
         lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
     }
 
     [Fact]
-    public void CallersToken_ShouldStillCancel_WithNoReason()
+    public async Task CallersToken_ShouldStillCancel_WithNoReason()
     {
         var tracker = Tracker();
         using var caller = new CancellationTokenSource();
@@ -134,24 +134,24 @@ public sealed class PersonOperationTrackerTests : IDisposable
 
         lease.CancellationToken.IsCancellationRequested.Should().BeTrue();
         lease.CancelReason.Should().BeNull();
-        tracker.AccessLost(Person, Organization).Should().Be(0, "the caller cancelled it first");
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0, "the caller cancelled it first");
         lease.CancelReason.Should().BeNull();
     }
 
     [Fact]
-    public void SecondSignal_ShouldNotCountAgain_NorReplaceTheReason()
+    public async Task SecondSignal_ShouldNotCountAgain_NorReplaceTheReason()
     {
         var tracker = Tracker();
         using var lease = tracker.Begin(Operation() with { SessionId = Session });
 
-        tracker.SessionEnded(Session, Person).Should().Be(1);
-        tracker.AccessLost(Person, Organization).Should().Be(0);
+        (await tracker.SessionEndedAsync(Session, Person)).Should().Be(1);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0);
 
         lease.CancelReason.Should().Be("session_ended");
     }
 
     [Fact]
-    public void Disposal_ShouldRemoveTheLease_AndKeepItsTokenReadable()
+    public async Task Disposal_ShouldRemoveTheLease_AndKeepItsTokenReadable()
     {
         var tracker = Tracker();
         var lease = tracker.Begin(Operation());
@@ -159,19 +159,19 @@ public sealed class PersonOperationTrackerTests : IDisposable
         lease.Dispose();
         lease.Dispose();
 
-        tracker.AccessLost(Person, Organization).Should().Be(0);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0);
         lease.CancelReason.Should().BeNull();
         lease.CancellationToken.IsCancellationRequested.Should().BeFalse();
     }
 
     [Fact]
-    public void LateBegin_ShouldBeCancelledByASignalSinceItWasAccepted_AndNotOnceTheMemoryPassed()
+    public async Task LateBegin_ShouldBeCancelledByASignalSinceItWasAccepted_AndNotOnceTheMemoryPassed()
     {
         var tracker = Tracker();
         var accepted = _time.GetUtcNow();
         _time.Advance(TimeSpan.FromSeconds(1));
-        tracker.AccessLost(Person, Organization).Should().Be(0);
-        tracker.SessionEnded(Session, Person).Should().Be(0);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0);
+        (await tracker.SessionEndedAsync(Session, Person)).Should().Be(0);
 
         _time.Advance(TimeSpan.FromMinutes(59));
         using (var late = tracker.Begin(Operation() with { OrganizationId = Organization, AcceptedAt = accepted }))
@@ -196,10 +196,10 @@ public sealed class PersonOperationTrackerTests : IDisposable
     }
 
     [Fact]
-    public void NewWork_ShouldNotBeHeldToAnEarlierSignal_AfterTheAccessCameBack()
+    public async Task NewWork_ShouldNotBeHeldToAnEarlierSignal_AfterTheAccessCameBack()
     {
         var tracker = Tracker();
-        tracker.AccessLost(Person, Organization);
+        await tracker.AccessLostAsync(Person, Organization);
         _time.Advance(TimeSpan.FromMinutes(1));
 
         using (var asked = tracker.Begin(Operation() with { OrganizationId = Organization }))
@@ -210,53 +210,53 @@ public sealed class PersonOperationTrackerTests : IDisposable
     }
 
     [Fact]
-    public void SignalMemory_ShouldFollowTheOption_AndZeroTurnsItOff()
+    public async Task SignalMemory_ShouldFollowTheOption_AndZeroTurnsItOff()
     {
         var accepted = _time.GetUtcNow() - TimeSpan.FromSeconds(1);
         var shorter = Tracker(o => o.SignalMemory = TimeSpan.FromMinutes(5));
-        shorter.AccessLost(Person, Organization);
+        await shorter.AccessLostAsync(Person, Organization);
         _time.Advance(TimeSpan.FromMinutes(5));
         using (var late = shorter.Begin(Operation() with { AcceptedAt = accepted }))
             late.CancellationToken.IsCancellationRequested.Should().BeFalse();
 
         var off = Tracker(o => o.SignalMemory = TimeSpan.Zero);
-        off.AccessLost(Person, Organization);
+        await off.AccessLostAsync(Person, Organization);
         using (var immediately = off.Begin(Operation() with { AcceptedAt = accepted }))
             immediately.CancellationToken.IsCancellationRequested.Should().BeFalse();
     }
 
     [Fact]
-    public void Memory_ShouldBeSweptOnEachSignal_AndARepeatKeepsOneEntry()
+    public async Task Memory_ShouldBeSweptOnEachSignal_AndARepeatKeepsOneEntry()
     {
         var tracker = Tracker();
         for (var i = 0; i < 10; i++)
-            tracker.SessionEnded($"session-{i}", Person);
-        tracker.AccessLost(Person, Organization);
-        tracker.AccessLost(Person, Organization);
+            await tracker.SessionEndedAsync($"session-{i}", Person);
+        await tracker.AccessLostAsync(Person, Organization);
+        await tracker.AccessLostAsync(Person, Organization);
         RememberedCount(tracker).Should().Be(11);
 
         _time.Advance(TimeSpan.FromHours(1));
-        tracker.AccessLost("person-2", Organization);
+        await tracker.AccessLostAsync("person-2", Organization);
 
         RememberedCount(tracker).Should().Be(1, "every older signal has expired");
     }
 
     [Fact]
-    public void CallbackThatThrows_ShouldNotKeepTheSignalFromTheOthers()
+    public async Task CallbackThatThrows_ShouldNotKeepTheSignalFromTheOthers()
     {
         var tracker = Tracker();
         using var failing = tracker.Begin(Operation() with { Name = "failing" });
         using var healthy = tracker.Begin(Operation() with { Name = "healthy" });
         failing.CancellationToken.Register(() => throw new InvalidOperationException("callback failed"));
 
-        tracker.AccessLost(Person, Organization).Should().Be(2);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(2);
 
         failing.CancellationToken.IsCancellationRequested.Should().BeTrue();
         healthy.CancellationToken.IsCancellationRequested.Should().BeTrue();
     }
 
     [Fact]
-    public void Callback_ShouldReadTheReason_AndMayDisposeItsOwnLease()
+    public async Task Callback_ShouldReadTheReason_AndMayDisposeItsOwnLease()
     {
         var tracker = Tracker();
         var lease = tracker.Begin(Operation());
@@ -267,7 +267,7 @@ public sealed class PersonOperationTrackerTests : IDisposable
             lease.Dispose();
         });
 
-        tracker.AccessLost(Person, Organization).Should().Be(1);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(1);
 
         reasonSeen.Should().Be("access_lost");
         lease.CancelReason.Should().Be("access_lost");
@@ -278,12 +278,12 @@ public sealed class PersonOperationTrackerTests : IDisposable
     {
         var tracker = Tracker(o => o.SignalMemory = TimeSpan.Zero);
         using var stop = new CancellationTokenSource();
-        var signalling = Task.Run(() =>
+        var signalling = Task.Run(async () =>
         {
             while (!stop.IsCancellationRequested)
             {
-                tracker.AccessLost(Person, Organization);
-                tracker.SessionEnded(Session, Person);
+                await tracker.AccessLostAsync(Person, Organization);
+                await tracker.SessionEndedAsync(Session, Person);
             }
         });
         var workers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
@@ -299,7 +299,79 @@ public sealed class PersonOperationTrackerTests : IDisposable
         await stop.CancelAsync();
         await signalling;
 
-        tracker.AccessLost(Person, Organization).Should().Be(0, "every lease was disposed");
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0, "every lease was disposed");
+    }
+
+    [Fact]
+    public async Task SessionEndedAsync_ShouldCancelHereThenRelay()
+    {
+        PersonOperationLease? lease = null;
+        var reasonsWhenRelayed = new List<string?>();
+        var relay = new RecordingRelay(_ => reasonsWhenRelayed.Add(lease!.CancelReason));
+        var tracker = Tracker(relay: relay);
+        lease = tracker.Begin(Operation() with { SessionId = Session });
+
+        (await tracker.SessionEndedAsync(Session, Person)).Should().Be(1);
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0, "the session signal cancelled it first");
+
+        reasonsWhenRelayed.Should().HaveCount(2);
+        reasonsWhenRelayed[0].Should().Be("session_ended", "the local cancel comes before the relay");
+        relay.Sent.Should().Equal(
+            new PersonOperationSignal { Reason = "session_ended", Subject = Person, SessionId = Session },
+            new PersonOperationSignal { Reason = "access_lost", Subject = Person, OrganizationId = Organization });
+        lease.Dispose();
+    }
+
+    [Fact]
+    public async Task RelayFailure_ShouldPropagateAfterTheLocalCancel()
+    {
+        var relay = new RecordingRelay { Failure = new InvalidOperationException("relay down") };
+        var tracker = Tracker(relay: relay);
+        using var lease = tracker.Begin(Operation());
+
+        var send = async () => await tracker.AccessLostAsync(Person, Organization);
+
+        await send.Should().ThrowAsync<InvalidOperationException>().WithMessage("relay down");
+        lease.CancelReason.Should().Be("access_lost", "the local cancel came first");
+
+        relay.Failure = null;
+        (await tracker.AccessLostAsync(Person, Organization)).Should().Be(0, "a retry cancels nothing new");
+        relay.Sent.Should().HaveCount(2, "the retry relays again");
+    }
+
+    [Fact]
+    public void ApplyRelayed_ShouldCancelAndRemember_WithoutRelayingAgain()
+    {
+        var relay = new RecordingRelay();
+        var tracker = Tracker(relay: relay);
+        var accepted = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromSeconds(1));
+        using var running = tracker.Begin(Operation() with { SessionId = Session });
+        var signal = new PersonOperationSignal { Reason = "session_ended", Subject = Person, SessionId = Session };
+
+        tracker.ApplyRelayed(signal).Should().Be(1);
+        tracker.ApplyRelayed(signal).Should().Be(0, "a repeat cancels nothing new");
+
+        running.CancelReason.Should().Be("session_ended");
+        using var late = tracker.Begin(Operation() with { SessionId = Session, AcceptedAt = accepted });
+        late.CancelReason.Should().Be("session_ended", "a relayed signal is remembered like a local one");
+        relay.Sent.Should().BeEmpty("a relayed signal never travels again");
+    }
+
+    [Fact]
+    public void ApplyRelayed_ShouldRefuseAMalformedSignal()
+    {
+        var tracker = Tracker();
+
+        var unknownReason = () => tracker.ApplyRelayed(new PersonOperationSignal { Reason = "other", Subject = Person });
+        var blankSubject = () => tracker.ApplyRelayed(new PersonOperationSignal { Reason = "access_lost", Subject = " ", OrganizationId = Organization });
+        var noSession = () => tracker.ApplyRelayed(new PersonOperationSignal { Reason = "session_ended", Subject = Person });
+        var noOrganization = () => tracker.ApplyRelayed(new PersonOperationSignal { Reason = "access_lost", Subject = Person });
+
+        unknownReason.Should().Throw<ArgumentException>();
+        blankSubject.Should().Throw<ArgumentException>();
+        noSession.Should().Throw<ArgumentException>();
+        noOrganization.Should().Throw<ArgumentException>();
     }
 
     [Fact]
@@ -318,6 +390,7 @@ public sealed class PersonOperationTrackerTests : IDisposable
         services.AddPersonOperations();
         services.AddPersonOperations();
         services.Count(descriptor => descriptor.ServiceType == typeof(IPersonOperationTracker)).Should().Be(1);
+        services.Count(descriptor => descriptor.ServiceType == typeof(IPersonOperationSignalRelay)).Should().Be(1);
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IPersonOperationTracker>().Should().BeSameAs(provider.GetRequiredService<IPersonOperationTracker>());
 
@@ -337,14 +410,30 @@ public sealed class PersonOperationTrackerTests : IDisposable
         return ((ICollection)field.GetValue(tracker)!).Count;
     }
 
-    private IPersonOperationTracker Tracker(Action<PersonOperationOptions>? configure = null)
+    private IPersonOperationTracker Tracker(Action<PersonOperationOptions>? configure = null, IPersonOperationSignalRelay? relay = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<TimeProvider>(_time);
+        if (relay is not null)
+            services.AddSingleton(relay);
         services.AddPersonOperations(configure);
         var provider = services.BuildServiceProvider();
         _providers.Add(provider);
         return provider.GetRequiredService<IPersonOperationTracker>();
+    }
+
+    private sealed class RecordingRelay(Action<PersonOperationSignal>? onSend = null) : IPersonOperationSignalRelay
+    {
+        public List<PersonOperationSignal> Sent { get; } = [];
+
+        public Exception? Failure { get; set; }
+
+        public ValueTask SendAsync(PersonOperationSignal signal, CancellationToken cancellationToken = default)
+        {
+            Sent.Add(signal);
+            onSend?.Invoke(signal);
+            return Failure is { } failure ? ValueTask.FromException(failure) : ValueTask.CompletedTask;
+        }
     }
 }
